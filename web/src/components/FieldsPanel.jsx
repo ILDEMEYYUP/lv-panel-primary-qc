@@ -1,39 +1,60 @@
 import { IxButton, IxFieldLabel, IxInput, IxTypography } from '@siemens/ix-react';
-import { deviceTypeLabel, fieldLabel } from '../lib/labels.js';
+import { deviceTypeLabel, fieldExample, fieldLabel } from '../lib/labels.js';
 import { scoreExplanation, scoreLevel } from '../lib/score.js';
 import { ScoreBadge } from './ScoreBadge.jsx';
 
+// The form always follows the selected device type's definition from the API. With a photo
+// selected, its extracted values and scores fill the form; without one, values are typed by hand.
 // Every field stays editable whatever its score; the score only picks the colour and the
 // explanation line under the value.
-export function FieldsPanel({ image, values, onChange }) {
+export function FieldsPanel({ deviceType, image, values, onChange }) {
+  const extracted = new Map(image?.fields.map((f) => [f.key, f]));
+  // Scores exist only once the photo has been read; until then one note replaces a per-field line.
+  const scored = !!image?.fields.some((f) => f.confidence != null);
+
   return (
     <>
       <div className="column-title">
-        <IxTypography format="h4">Okunan alanlar</IxTypography>
+        <IxTypography format="h4">{image ? 'Okunan alanlar' : 'Alanlar'}</IxTypography>
         <IxTypography format="body-sm" textColor="secondary">
-          {deviceTypeLabel(image.deviceType)}
+          {deviceTypeLabel(deviceType.key, deviceType.label)}
         </IxTypography>
       </div>
 
+      {!scored && (
+        <IxTypography format="body-sm" textColor="secondary">
+          {image
+            ? 'Bu fotoğraf için otomatik okuma yok — değerleri elle gir.'
+            : 'Fotoğraf seçilmedi — fotoğraf yükle veya değerleri elle gir.'}
+        </IxTypography>
+      )}
+
       <div className="card fields">
-        {image.fields.map((field) => {
+        {deviceType.fields.map((definition) => {
+          const field = extracted.get(definition.key) ?? { ...definition, value: null, confidence: null };
           const level = scoreLevel(field.confidence);
-          const explanation = scoreExplanation(field);
-          const inputId = `field-${field.key}`;
+          const explanation = scored ? scoreExplanation(field) : null;
+          const inputId = `field-${definition.key}`;
+          const required = definition.key === deviceType.mergeKey;
+          const example = fieldExample(deviceType.key, definition.key);
           return (
-            <div className="field" key={field.key}>
-              <IxFieldLabel htmlFor={inputId}>{fieldLabel(field.key, field.label)}</IxFieldLabel>
+            <div className="field" key={definition.key}>
+              <IxFieldLabel htmlFor={inputId} required={required}>
+                {fieldLabel(definition.key, definition.label)}
+              </IxFieldLabel>
               <div className="field-row">
                 <IxInput
                   id={inputId}
-                  className={`field-input${INPUT_STATE[level] ? ` ${INPUT_STATE[level]}` : ''}`}
-                  value={values[field.key] ?? field.value ?? ''}
-                  helperText={level === 'none' ? explanation : undefined}
+                  className={`field-input${scored && INPUT_STATE[level] ? ` ${INPUT_STATE[level]}` : ''}`}
+                  required={required}
+                  value={values[definition.key] ?? field.value ?? ''}
+                  placeholder={example && `ör. ${example}`}
+                  helperText={level === 'none' ? (explanation ?? undefined) : undefined}
                   warningText={level === 'warning' ? explanation : undefined}
                   invalidText={level === 'danger' ? explanation : undefined}
-                  onValueChange={(e) => onChange(field.key, e.detail)}
+                  onValueChange={(e) => onChange(definition.key, e.detail)}
                 />
-                <ScoreBadge confidence={field.confidence} />
+                {scored && <ScoreBadge confidence={field.confidence} />}
               </div>
             </div>
           );
@@ -41,7 +62,12 @@ export function FieldsPanel({ image, values, onChange }) {
       </div>
 
       <IxTypography format="body-sm" textColor="secondary">
-        Kaynak: {image.original.name} · birleştirme anahtarı ID No
+        {[
+          image && `Kaynak: ${image.original.name}`,
+          deviceType.mergeKey && `Birleştirme anahtarı: ${fieldLabel(deviceType.mergeKey)}`,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
       </IxTypography>
 
       <div className="actions">
@@ -53,7 +79,7 @@ export function FieldsPanel({ image, values, onChange }) {
         </IxButton>
       </div>
       <IxTypography format="body-sm" textColor="secondary">
-        Onay servisi henüz hazır değil; düzeltilen değerler şimdilik kaydedilmez.
+        Onay servisi henüz hazır değil; girilen değerler şimdilik kaydedilmez.
       </IxTypography>
     </>
   );

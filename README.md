@@ -16,6 +16,8 @@ docker compose up -d   # proje kökünde: MSSQL servisi
 cd server
 npm install
 npm run db:setup       # veritabanını oluşturur + migration'ları uygular
+npm run db:seed        # opsiyonel: demo sipariş 7024000001'i (16 pano, 31 cihaz) yazar; tekrar çalıştırılabilir
+npm run db:seed -- <ad> # src/db/seeds/<ad>.js — kurum içi gerçek siparişler git'e girmez (.gitignore)
 npm run dev            # http://localhost:3000
 npm test               # MSSQL gerekir; geçici lv_panel_qc_test veritabanı kullanır
 ```
@@ -56,10 +58,12 @@ Varsayılanlar `server/src/config.js` içindedir; `.env`'e yalnızca değiştirm
 
 | Tablo | İçerik |
 |---|---|
-| `orders` | Sipariş numaraları (benzersiz) |
-| `panels` | Siparişe bağlı panolar (sipariş + pano no benzersiz) |
-| `images` | Yüklenen görseller: sipariş/pano, dosya, orijinal dosya bilgisi, kalite metrikleri |
-| `image_fields` | Görselden okunan alanlar (key / value / confidence) |
+| `orders` | Sipariş numaraları (benzersiz), müşteri, pano tipi, kontrol eden |
+| `panels` | Siparişe bağlı panolar (sipariş + pano no benzersiz), rapor sırası, boş pano işareti, etiket bilgileri (LOT, pano sıra, tipik) |
+| `devices` | Onaylanmış cihazlar; aynı cihazın fotoğrafları `mergeKey` (ID No / seri no) ile tek kayıtta birleşir; tür + `mergeKey` benzersiz |
+| `device_fields` | Cihazın onaylanmış alan değerleri ve her değerin geldiği görsel (cihaz + key benzersiz) |
+| `images` | Yüklenen görseller: sipariş/pano/cihaz, yüz, dosya, orijinal dosya bilgisi ve yolu, sha256, kalite metrikleri |
+| `image_fields` | Görselden okunan alanlar (key / value / confidence / score / not) ve operatör onayı (durum, düzeltilen değer, kim, ne zaman) |
 
 Şema değişikliği akışı (EF Core'daki `Add-Migration` / `Update-Database` karşılığı):
 
@@ -84,7 +88,8 @@ npm run migration:revert    # son migration'ı geri al
 `POST /api/images` alanları:
 
 - `image` — tek dosya, JPG/JPEG/PNG (içerik byte imzasıyla doğrulanır), varsayılan en fazla 15 MB / 50 MP
-- `deviceType` — `panel_label`, `circuit_breaker`, `current_transformer`, `voltage_transformer`
+- `deviceType` — `panel_label`, `circuit_breaker`, `current_transformer`, `voltage_transformer`, `relay`
+  (alanlar ve birleştirme anahtarı: `GET /api/device-types`, tanım: `src/devices/deviceTypes.js`)
 - `orderNo`, `panelNo` — opsiyonel; `panelNo` verilirse `orderNo` zorunlu. Sipariş/pano yoksa oluşturulur.
 
 ```bash
@@ -110,7 +115,17 @@ Saha fotoğraflarında parlaklık 112–162, netlik 83–1095 aralığında öl�
 
 Görseller diske WebP olarak kaydedilir (`src/services/imageConverter.js`): EXIF yönü uygulanır, uzun kenar
 2560 px'e küçültülür, metadata (GPS dahil) silinir, kalite 80. Saha fotoğraflarında JPEG'e göre ~%39 yer kazancı
-sağlar (kalite 90'da kazanç yok). OCR orijinal görsel üzerinde çalışmalı; WebP yalnızca saklama/görüntüleme içindir.
+sağlar (kalite 90'da kazanç yok). WebP yalnızca saklama/görüntüleme içindir.
+
+### Orijinal dosya ve görsel durumu
+
+Yüklenen dosya ayrıca hiç dönüştürülmeden `uploads/originals/<id>.jpg|png` olarak saklanır; yolu
+`images.originalPath`'te, içerik özeti `images.sha256`'da tutulur. OCR bu dosyayı okumalıdır: saha fotoğrafları
+WhatsApp'tan geçip zaten bir kez sıkışmıştır, WebP ikinci bir kayıplı sıkıştırmadır ve O/0 gibi ayrımları zorlaştırır.
+Orijinal dosya EXIF'i (GPS dahil) korur ve API'den sunulmaz. Veritabanına yazılamayan kaydın iki dosyası da silinir.
+
+`images.status` (veritabanında CHECK kısıtlı): `uploaded` → `extracted` (alanlar okundu, onay bekliyor) →
+`reviewed` (onaylandı, cihaz kaydına yazıldı). Onay bekleyenler kuyruğu ve arayüzdeki rozet buna dayanır.
 
 ## Web
 
@@ -139,6 +154,8 @@ API farklı bir adresteyse: `API_URL=http://host:port npm run dev`.
   "Yeniden çek" ile aynı satırda tekrar yüklenebilir.
 - Bir panonun fotoğraflarını listeleyen API olmadığından, bu tarayıcıdan yüklenen görsel id'leri
   `localStorage`'da pano bazında tutulur ve `GET /api/images/:id` ile tekrar okunur.
+- Sağdaki form seçili cihaz türünün alanlarını gösterir (`GET /api/device-types`); fotoğraf seçilince tür
+  fotoğrafınkine geçer. Fotoğraf olmadan da değerler elle girilebilir. Birleştirme anahtarı zorunlu işaretlidir.
 - OCR bağlı olmadığından alanlar boş ve skorsuz gelir. Skor gelince renkler ≥80 / 50–79 / <50
   eşikleriyle uygulanır.
 - "Onayla ve kaydet" ve "Atla" butonları onay API'si eklenene kadar pasif.

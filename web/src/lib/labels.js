@@ -4,17 +4,41 @@ const DEVICE_TYPE_LABELS = {
   circuit_breaker: 'Kesici',
   current_transformer: 'Akım trafosu',
   voltage_transformer: 'Gerilim trafosu',
+  relay: 'Röle / sayaç',
 };
 
 const FIELD_LABELS = {
   orderNo: 'Sipariş numarası',
   panelNo: 'Pano numarası',
+  lot: 'LOT',
+  panoSira: 'Pano sıra',
+  typical: 'Tek hat tipik',
   yellowLabel: 'Sarı etiket bilgisi',
+  tag: 'Tag',
+  designation: 'Tanım (designation)',
   idNo: 'ID No',
   ratedCurrent: 'In değeri',
   productCode: 'MLFB (3WA numarası)',
+  productOptions: 'Opsiyonlar (Z=)',
   ratio: 'Oran (Ratio)',
   serialNumber: 'Seri numarası (S.N.)',
+};
+
+// Format examples shown as placeholders; values are illustrative, not from a real order.
+const FIELD_EXAMPLES = {
+  panel_label: { orderNo: '7024000001', panelNo: '10', lot: '1', panoSira: '002010', typical: 'FCB1' },
+  circuit_breaker: {
+    yellowLabel: '-QA1 -MCB01',
+    tag: 'QA1',
+    designation: 'MCB01',
+    idNo: 'OE/260000000001',
+    ratedCurrent: '5000A',
+    productCode: '3WA1350-5FE61-8EA4',
+    productOptions: 'Z C11 D80 F40',
+  },
+  current_transformer: { yellowLabel: '-BC01', designation: 'BC01', ratio: '5000/1A', serialNumber: '26000001' },
+  voltage_transformer: { yellowLabel: '-TB244', designation: 'TB244', serialNumber: '2026-000001' },
+  relay: { yellowLabel: '-XG101', designation: 'XG101', serialNumber: '26000001' },
 };
 
 export function deviceTypeLabel(key, fallback) {
@@ -23,6 +47,10 @@ export function deviceTypeLabel(key, fallback) {
 
 export function fieldLabel(key, fallback) {
   return FIELD_LABELS[key] ?? fallback ?? key;
+}
+
+export function fieldExample(deviceType, key) {
+  return FIELD_EXAMPLES[deviceType]?.[key];
 }
 
 // Upload rejections, phrased as what went wrong and what to do about it.

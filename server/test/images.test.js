@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -70,7 +71,9 @@ describe('POST /api/images', () => {
     assert.equal(body.file.mimeType, 'image/webp');
     assert.equal(body.quality.width, 800);
     assert.ok(body.quality.brightness > 100 && body.quality.brightness < 160);
-    assert.deepEqual(body.fields.map((f) => f.key), ['yellowLabel', 'idNo', 'ratedCurrent', 'productCode']);
+    assert.deepEqual(body.fields.map((f) => f.key), [
+      'yellowLabel', 'tag', 'designation', 'idNo', 'ratedCurrent', 'productCode', 'productOptions',
+    ]);
 
     const file = await fetch(`${origin}${body.file.url}`);
     assert.equal(file.status, 200);
@@ -185,7 +188,7 @@ describe('Database record', () => {
   it('writes the device type fields to image_fields', async () => {
     const created = await (await upload({ bytes: await makeImage.goodJpeg(), deviceType: 'current_transformer' })).json();
     const rows = await dataSource.query('SELECT [key] FROM image_fields WHERE imageId = @0 ORDER BY id', [created.id]);
-    assert.deepEqual(rows.map((r) => r.key), ['ratio', 'serialNumber', 'yellowLabel']);
+    assert.deepEqual(rows.map((r) => r.key), ['yellowLabel', 'designation', 'ratio', 'serialNumber']);
   });
 
   it('returns 404 for an unknown or invalid id', async () => {
@@ -193,6 +196,45 @@ describe('Database record', () => {
     await expectError(await fetch(`${baseUrl}/images/abc`), 404, 'NOT_FOUND');
   });
 });
+
+describe('Original file and status', () => {
+  it('keeps the original byte for byte next to the WebP copy, with its hash', async () => {
+    const bytes = await makeImage.goodJpeg();
+    const created = await (await upload({ bytes })).json();
+    const [row] = await dataSource.query(
+      'SELECT status, originalPath, sha256 FROM images WHERE id = @0', [created.id],
+    );
+    assert.equal(row.status, 'uploaded');
+    assert.equal(row.originalPath, `originals/${created.id}.jpg`);
+    assert.deepEqual(await fs.readFile(path.join(uploadDir, row.originalPath)), bytes);
+    assert.equal(row.sha256, createHash('sha256').update(bytes).digest('hex'));
+    // The path is internal (OCR input) and is not exposed by the API.
+    assert.equal(JSON.stringify(created).includes('originals/'), false);
+  });
+
+  it('removes both files when the database write fails', async () => {
+    const filesBefore = await listFiles();
+    // orderNo is nvarchar(50): a longer value passes validation but fails in SQL Server.
+    const res = await upload({ bytes: await makeImage.goodJpeg(), orderNo: '7'.repeat(60) });
+    assert.equal(res.status, 500);
+    assert.deepEqual(await listFiles(), filesBefore);
+  });
+
+  it('only accepts known statuses in the database', async () => {
+    const created = await (await upload({ bytes: await makeImage.goodJpeg() })).json();
+    for (const status of ['extracted', 'reviewed']) {
+      await dataSource.query('UPDATE images SET status = @0 WHERE id = @1', [status, created.id]);
+    }
+    await assert.rejects(
+      dataSource.query("UPDATE images SET status = 'done' WHERE id = @0", [created.id]),
+      /CK_images_status/,
+    );
+  });
+});
+
+async function listFiles() {
+  return (await fs.readdir(uploadDir, { recursive: true })).sort();
+}
 
 describe('GET /api/health', () => {
   it('reports the database connection', async () => {
@@ -202,9 +244,25 @@ describe('GET /api/health', () => {
 });
 
 describe('GET /api/device-types', () => {
-  it('lists the four device types', async () => {
+  it('lists the device types with their merge keys', async () => {
     const res = await fetch(`${baseUrl}/device-types`);
     const body = await res.json();
-    assert.deepEqual(body.map((t) => t.key), ['panel_label', 'circuit_breaker', 'current_transformer', 'voltage_transformer']);
+    assert.deepEqual(
+      body.map((t) => [t.key, t.mergeKey]),
+      [
+        ['panel_label', null],
+        ['circuit_breaker', 'idNo'],
+        ['current_transformer', 'serialNumber'],
+        ['voltage_transformer', 'serialNumber'],
+        ['relay', 'serialNumber'],
+      ],
+    );
+  });
+
+  it('gives every device type its merge key as a field', async () => {
+    const body = await (await fetch(`${baseUrl}/device-types`)).json();
+    for (const type of body.filter((t) => t.mergeKey)) {
+      assert.ok(type.fields.some((f) => f.key === type.mergeKey), type.key);
+    }
   });
 });

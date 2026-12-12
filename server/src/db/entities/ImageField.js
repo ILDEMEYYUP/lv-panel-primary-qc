@@ -11,9 +11,20 @@ export const ImageField = new EntitySchema({
     key: { type: 'nvarchar', length: 50 },
     value: { type: 'nvarchar', length: 500, nullable: true },
     confidence: { type: 'float', nullable: true },
+    // Arayüzde gösterilen 0-100 skor ve düşük skorun sebebi ("OCR farklı okudu: 5000A / 500OA")
+    score: { type: 'int', nullable: true },
+    note: { type: 'nvarchar', length: 300, nullable: true },
+    // Operatör onayı: pending → approved / corrected / skipped
+    reviewStatus: { type: 'nvarchar', length: 20, default: 'pending' },
+    reviewedValue: { type: 'nvarchar', length: 500, nullable: true },
+    reviewedBy: { type: 'nvarchar', length: 100, nullable: true },
+    reviewedAt: { type: 'datetime2', nullable: true },
   },
   uniques: [{ name: 'UQ_image_fields_image_key', columns: ['imageId', 'key'] }],
-  indices: [{ name: 'IX_image_fields_key_value', columns: ['key', 'value'] }],
+  indices: [
+    { name: 'IX_image_fields_key_value', columns: ['key', 'value'] },
+    { name: 'IX_image_fields_reviewStatus', columns: ['reviewStatus'] },
+  ],
   relations: {
     image: {
       type: 'many-to-one',

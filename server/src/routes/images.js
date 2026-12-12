@@ -1,12 +1,13 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Router } from 'express';
+import { IMAGE_STATUS } from '../db/entities/Image.js';
 import { emptyFields, isDeviceType, listDeviceTypes } from '../devices/deviceTypes.js';
 import { HttpError } from '../errors.js';
 import { singleImage } from '../middleware/upload.js';
 import * as imageRepository from '../repositories/imageRepository.js';
 import { convertToWebp } from '../services/imageConverter.js';
 import { assertImageQuality } from '../services/imageQuality.js';
-import { deleteImageFile, imageFilePath, saveImageFile } from '../services/imageStore.js';
+import { deleteImageFile, imageFilePath, saveImageFile, saveOriginalFile } from '../services/imageStore.js';
 
 export const router = Router();
 
@@ -30,20 +31,25 @@ router.post('/images', singleImage('image'), async (req, res) => {
   // Karanlık, bulanık vb. görseller diske yazılmadan ve OCR'a gitmeden burada reddedilir.
   const quality = await assertImageQuality(req.file.buffer);
 
-  // OCR eklendiğinde orijinal buffer (req.file.buffer) üzerinde çalışmalı; WebP yalnızca saklama içindir.
+  // WebP yalnızca saklama/görüntüleme içindir; OCR originalPath'teki dönüştürülmemiş dosyayı okur.
   const webp = await convertToWebp(req.file.buffer);
 
   const id = randomUUID();
-  const fileName = await saveImageFile(id, webp.buffer, webp.ext);
+  const written = [];
 
   let record;
   try {
+    const fileName = await saveImageFile(id, webp.buffer, webp.ext);
+    written.push(fileName);
+    const originalPath = await saveOriginalFile(id, req.file.buffer, req.file.detected.ext);
+    written.push(originalPath);
+
     record = await imageRepository.create({
       id,
       orderNo,
       panelNo,
       deviceType,
-      status: 'uploaded',
+      status: IMAGE_STATUS.UPLOADED,
       fileName,
       mimeType: webp.mimeType,
       fileSize: webp.size,
@@ -52,12 +58,14 @@ router.post('/images', singleImage('image'), async (req, res) => {
       originalName: req.file.originalname,
       originalMimeType: req.file.detected.mimeType,
       originalSize: req.file.size,
+      originalPath,
+      sha256: createHash('sha256').update(req.file.buffer).digest('hex'),
       ...quality,
       fields: emptyFields(deviceType),
     });
   } catch (err) {
-    // Veritabanına yazılamayan kaydın dosyası diskte sahipsiz kalmasın.
-    await deleteImageFile(fileName);
+    // Veritabanına yazılamayan kaydın dosyaları diskte sahipsiz kalmasın.
+    await Promise.all(written.map(deleteImageFile));
     throw err;
   }
 

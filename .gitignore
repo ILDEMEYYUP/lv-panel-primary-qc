@@ -21,6 +21,12 @@ build/
 .idea/
 .vscode/
 
+#referans olan ui bligileri
+web/docs
+
+#kurum içi bilgiler dışarı verilmemeli 
+server/src/db/seeds/order7024064429.js
+
 # Fotoğraf ve yükleme klasörleri
 server/uploads/
 

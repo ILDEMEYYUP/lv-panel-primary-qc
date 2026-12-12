@@ -2,6 +2,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DataSource } from 'typeorm';
 import { config } from '../config.js';
+import { Device } from './entities/Device.js';
+import { DeviceField } from './entities/DeviceField.js';
 import { Image } from './entities/Image.js';
 import { ImageField } from './entities/ImageField.js';
 import { Order } from './entities/Order.js';
@@ -19,7 +21,7 @@ export const dataSource = new DataSource({
   password: config.db.password,
   database: config.db.database,
   options: { trustServerCertificate: config.db.trustServerCertificate },
-  entities: [Order, Panel, Image, ImageField],
+  entities: [Order, Panel, Device, DeviceField, Image, ImageField],
   migrations: [path.join(dbDir, 'migrations', '*.js')],
   synchronize: false,
   logging: config.db.logging,

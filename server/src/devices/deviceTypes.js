@@ -1,33 +1,61 @@
 // Fotoğrafı yüklenebilecek cihaz/etiket türleri ve her birinden okunacak alanlar.
-// Alan listesi proje tanım dokümanındaki (bölüm 3.1–3.4) tablolardan alınmıştır.
+// Alan listesi proje tanım dokümanındaki (bölüm 3.1–3.4) tablolardan ve müşteriye giden primer
+// listedeki (PL) kolonlardan alınmıştır. Sıra, arayüzdeki form sırasıdır.
+// tag / designation / yellowLabel cihaz kaydında kolon, diğerleri device_fields satırıdır.
+// mergeKey: aynı cihaza ait fotoğrafları tek kayıtta birleştiren alan.
 export const DEVICE_TYPES = {
   panel_label: {
     label: 'Panel Label (Order / Panel No)',
+    mergeKey: null,
     fields: [
       { key: 'orderNo', label: 'Order/Project Number' },
       { key: 'panelNo', label: 'Panel Number (Single-Line Panel)' },
+      { key: 'lot', label: 'LOT' },
+      { key: 'panoSira', label: 'Panel Sequence (PANO SIRA)' },
+      { key: 'typical', label: 'Single-Line Typical (TEK H. TİPİK)' },
     ],
   },
   circuit_breaker: {
     label: 'Circuit Breaker',
+    mergeKey: 'idNo',
     fields: [
       { key: 'yellowLabel', label: 'Yellow Label Info' },
+      { key: 'tag', label: 'Tag (e.g. QA1)' },
+      { key: 'designation', label: 'Designation (e.g. MCB01)' },
       { key: 'idNo', label: 'ID NO' },
       { key: 'ratedCurrent', label: 'In (Rated Current)' },
       { key: 'productCode', label: '3WA Number' },
+      { key: 'productOptions', label: 'Options (Z=)' },
     ],
   },
   current_transformer: {
     label: 'Current Transformer',
+    mergeKey: 'serialNumber',
     fields: [
+      { key: 'yellowLabel', label: 'Yellow Label Info' },
+      { key: 'designation', label: 'Designation (e.g. BC01)' },
       { key: 'ratio', label: 'Ratio' },
       { key: 'serialNumber', label: 'Serial Number (S.N.)' },
-      { key: 'yellowLabel', label: 'Yellow Label Info' },
     ],
   },
   voltage_transformer: {
     label: 'Voltage Transformer',
-    fields: [{ key: 'serialNumber', label: 'Serial Number' }],
+    mergeKey: 'serialNumber',
+    fields: [
+      { key: 'yellowLabel', label: 'Yellow Label Info' },
+      { key: 'designation', label: 'Designation (e.g. TB244)' },
+      { key: 'serialNumber', label: 'Serial Number' },
+    ],
+  },
+  // PL'deki "Relay No / Sayaç No" kolonu (ör. XG101:0422510452).
+  relay: {
+    label: 'Relay / Meter',
+    mergeKey: 'serialNumber',
+    fields: [
+      { key: 'yellowLabel', label: 'Yellow Label Info' },
+      { key: 'designation', label: 'Designation (e.g. XG101)' },
+      { key: 'serialNumber', label: 'Serial Number' },
+    ],
   },
 };
 

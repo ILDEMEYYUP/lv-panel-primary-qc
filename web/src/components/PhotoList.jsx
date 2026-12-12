@@ -21,7 +21,7 @@ export function PhotoList({ rows, selectedKey, onSelect, onRetake, onRemove }) {
                 name={row.image.original.name}
                 detail={`${deviceTypeLabel(row.image.deviceType)} · ${formatSize(row.image.original.size)}`}
               />
-              <IxPill variant="neutral">yüklendi</IxPill>
+              <StatusPill status={row.image.status} />
             </button>
           ) : (
             <div className={`photo-row ${row.status}`}>
@@ -47,6 +47,18 @@ export function PhotoList({ rows, selectedKey, onSelect, onRetake, onRemove }) {
       ))}
     </ul>
   );
+}
+
+// Mirrors images.status on the server: uploaded → extracted → reviewed.
+const STATUS_PILLS = {
+  uploaded: { variant: 'neutral', text: 'yüklendi' },
+  extracted: { variant: 'warning', text: 'okundu · onay bekliyor' },
+  reviewed: { variant: 'success', text: 'onaylandı' },
+};
+
+function StatusPill({ status }) {
+  const pill = STATUS_PILLS[status] ?? STATUS_PILLS.uploaded;
+  return <IxPill variant={pill.variant}>{pill.text}</IxPill>;
 }
 
 function rowDetail(row) {

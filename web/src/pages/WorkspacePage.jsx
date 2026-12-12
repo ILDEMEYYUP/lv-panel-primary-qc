@@ -1,14 +1,12 @@
 import {
   IxContent,
   IxContentHeader,
-  IxEmptyState,
   IxMessageBar,
   IxSelect,
   IxSelectItem,
   IxTypography,
   IxUpload,
 } from '@siemens/ix-react';
-import { iconImage } from '@siemens/ix-icons/icons';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { getDeviceTypes, getImage, uploadImage } from '../api/images.js';
@@ -63,6 +61,7 @@ export function WorkspacePage() {
       });
       setRows(loaded);
       setSelectedKey(loaded[0]?.key ?? null);
+      if (loaded[0]) setDeviceType(loaded[0].image.deviceType);
     });
     return () => {
       cancelled = true;
@@ -77,6 +76,9 @@ export function WorkspacePage() {
   const uploading = rows.some((row) => row.status === 'uploading');
   const uploadedCount = rows.filter((row) => row.status === 'uploaded').length;
   const selected = rows.find((row) => row.key === selectedKey && row.status === 'uploaded');
+  const typeDefinition = deviceTypes.find((type) => type.key === deviceType);
+  // Values typed without a photo are kept per device type, so switching types does not mix them.
+  const draftKey = selected ? selected.key : `manual:${deviceType}`;
 
   function updateRow(key, patch) {
     setRows((current) => current.map((row) => (row.key === key ? { ...row, ...patch } : row)));
@@ -113,6 +115,18 @@ export function WorkspacePage() {
     retakeInput.current.click();
   }
 
+  // A photo always belongs to one device type; selecting it switches the form to that type.
+  function selectPhoto(key) {
+    const row = rows.find((r) => r.key === key);
+    setSelectedKey(key);
+    if (row?.image) setDeviceType(row.image.deviceType);
+  }
+
+  function changeDeviceType(type) {
+    setDeviceType(type);
+    if (selected && selected.image.deviceType !== type) setSelectedKey(null);
+  }
+
   function removeRow(key) {
     setRows((current) => current.filter((row) => row.key !== key));
   }
@@ -120,7 +134,7 @@ export function WorkspacePage() {
   function changeField(fieldKey, value) {
     setDrafts((current) => ({
       ...current,
-      [selectedKey]: { ...current[selectedKey], [fieldKey]: value },
+      [draftKey]: { ...current[draftKey], [fieldKey]: value },
     }));
   }
 
@@ -142,7 +156,7 @@ export function WorkspacePage() {
             label="Cihaz türü"
             value={deviceType}
             disabled={uploading}
-            onValueChange={(e) => e.detail && setDeviceType(e.detail)}
+            onValueChange={(e) => e.detail && changeDeviceType(e.detail)}
           >
             {deviceTypes.map((type) => (
               <IxSelectItem key={type.key} value={type.key} label={deviceTypeLabel(type.key, type.label)} />
@@ -174,7 +188,7 @@ export function WorkspacePage() {
             <PhotoList
               rows={rows}
               selectedKey={selectedKey}
-              onSelect={setSelectedKey}
+              onSelect={selectPhoto}
               onRetake={startRetake}
               onRemove={removeRow}
             />
@@ -184,13 +198,13 @@ export function WorkspacePage() {
         </section>
 
         <section className="workspace-column">
-          {selected ? (
-            <FieldsPanel image={selected.image} values={drafts[selected.key] ?? {}} onChange={changeField} />
-          ) : (
-            <IxEmptyState
-              icon={iconImage}
-              header="Fotoğraf seçilmedi"
-              description="Bir fotoğraf yükle veya listeden birini seç; okunan alanlar burada görünecek."
+          {typeDefinition && (
+            <FieldsPanel
+              key={draftKey}
+              deviceType={typeDefinition}
+              image={selected?.image}
+              values={drafts[draftKey] ?? {}}
+              onChange={changeField}
             />
           )}
         </section>
