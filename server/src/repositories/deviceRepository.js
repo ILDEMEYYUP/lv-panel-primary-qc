@@ -1,0 +1,53 @@
+import { dataSource } from '../db/dataSource.js';
+import { Device } from '../db/entities/Device.js';
+import { DEVICE_TYPES } from '../devices/deviceTypes.js';
+
+// Panonun cihazları rapordaki sırayla (eklenme sırası); alanlar aynı sorgudaki join ile gelir.
+export async function listByPanel(panelId) {
+  const devices = await dataSource.getRepository(Device).find({
+    where: { panelId },
+    relations: { fields: true },
+    order: { id: 'ASC', fields: { id: 'ASC' } },
+  });
+  return devices.map(toRecord);
+}
+
+export async function findById(id) {
+  const device = await dataSource.getRepository(Device).findOne({
+    where: { id },
+    relations: { fields: true, panel: { order: true } },
+  });
+  if (!device) return null;
+  return {
+    ...toRecord(device),
+    panelNo: device.panel.panelNo,
+    orderNo: device.panel.order.orderNo,
+  };
+}
+
+// tag / designation / yellowLabel cihazın kolonlarıdır; fields yalnızca device_fields satırlarıdır,
+// cihaz türü tanımındaki sırayla (tanımda olmayan anahtarlar sona eklenir).
+function toRecord(device) {
+  const order = (DEVICE_TYPES[device.deviceType]?.fields ?? []).map((f) => f.key);
+  const rank = (key) => (order.includes(key) ? order.indexOf(key) : order.length);
+  const fields = [...device.fields]
+    .sort((a, b) => rank(a.key) - rank(b.key))
+    .map((f) => ({
+      key: f.key,
+      value: f.value,
+      sourceImageId: f.sourceImageId?.toLowerCase() ?? null,
+    }));
+
+  return {
+    id: device.id,
+    panelId: device.panelId,
+    deviceType: device.deviceType,
+    mergeKey: device.mergeKey,
+    tag: device.tag,
+    designation: device.designation,
+    yellowLabel: device.yellowLabel,
+    fields,
+    createdAt: device.createdAt.toISOString(),
+    updatedAt: device.updatedAt.toISOString(),
+  };
+}

@@ -84,6 +84,48 @@ npm run migration:revert    # son migration'ı geri al
 | POST | `/api/images` | Görsel yükleme (multipart/form-data) |
 | GET | `/api/images/:id` | Yüklenen görselin kaydı |
 | GET | `/api/images/:id/file` | Görselin kendisi |
+| GET | `/api/images/pending?limit=` | Onay bekleyen görseller (`uploaded`/`extracted`), tüm siparişler, en yeni üstte (varsayılan 100, en fazla 500) |
+| GET | `/api/images/pending/count` | Onay bekleyen görsel sayısı |
+| GET | `/api/orders?q=` | Siparişler; `q` sipariş no / müşteride arar. Pano, cihaz, bekleyen sayıları ve durum ile |
+| GET | `/api/orders/:orderNo` | Tek sipariş (aynı alanlar) |
+| GET | `/api/orders/:orderNo/panels` | Siparişin panoları, PL sırasıyla; sayımlar ve durum ile |
+| GET | `/api/orders/:orderNo/panels/:panelNo` | Tek pano ve sipariş başlık bilgisi |
+| GET | `/api/orders/:orderNo/panels/:panelNo/images` | Panonun görselleri, alanlarıyla, en yeni üstte |
+| GET | `/api/orders/:orderNo/panels/:panelNo/devices` | Panonun cihazları (tag / designation / yellowLabel + alanlar) |
+| GET | `/api/devices/:id` | Tek cihaz, pano ve sipariş no ile |
+| POST | `/api/devices/commit` | Operatör onayı: görselin değerlerini cihaz kaydına yazar (aşağıya bakın) |
+
+### Onay ve cihaz kaydı (`POST /api/devices/commit`)
+
+```json
+{ "imageId": "…", "deviceType": "circuit_breaker", "reviewedBy": "E. İldem", "confirmMove": false,
+  "fields": { "yellowLabel": "-QA1 -LBB01", "tag": "QA1", "designation": "LBB01", "idNo": "OE/260603600069",
+              "ratedCurrent": "5000A", "productCode": "3WA1350-5FE61-1AA4", "productOptions": "Z B40 D80 F40 R30" } }
+```
+
+Tek transaction içinde:
+
+1. Birleştirme anahtarı türün tanımından okunur (kesicide `idNo`, diğerlerinde `serialNumber`). Boşsa
+   `400 MERGE_KEY_REQUIRED`, formatı tutmazsa `400 INVALID_MERGE_KEY`; ikisinde de cevapta `field` vardır.
+   ID No `OE/` + 12 rakam olmalı ve büyük harfe çevrilir.
+2. Cihaz `(deviceType, mergeKey)` ile aranır. Başka panodaysa `409 DEVICE_EXISTS_IN_ANOTHER_PANEL` ve
+   `existingDevice: { id, panelId, panelNo, orderNo }` döner; hiçbir şey yazılmaz. Operatör "taşı" derse aynı
+   istek `confirmMove: true` ile tekrar gelir ve taşıma loglanır. Yoksa yeni cihaz açılır.
+3. `tag` / `designation` / `yellowLabel` cihazın kolonlarına, diğerleri `device_fields`'e yazılır. Her değer için:
+   kayıtta yoksa yazılır (`filled`), aynıysa dokunulmaz, farklıysa **yazılmaz** ve `conflicts`'te döner
+   (`{ key, existing, incoming }`). Çelişki hata değil bilgidir: istek yine `200` döner. Boş değer bir şey silmez.
+4. Görselin her alanına operatör kararı yazılır: okunanı aynen onayladıysa `approved`, değiştirdiyse `corrected`,
+   ayrıca `reviewedValue`, `reviewedBy`, `reviewedAt`. Görsel cihaza bağlanır ve `status = reviewed` olur.
+
+Cevap: `{ device, created, moved, filled, conflicts }`. Aynı görsel ikinci kez onaylanamaz (`409 IMAGE_ALREADY_REVIEWED`).
+"Atla" için uç yoktur: arayüz sonraki fotoğrafa geçer, görsel kuyrukta kalır. Aynı cihaz için eşzamanlı iki onay
+`UPDLOCK, HOLDLOCK` ile sıraya girer ve tek kayıt oluşur.
+
+**Kimlik doğrulama bu sürümde yok.** Operatör adı çalışma alanındaki "Kontrol eden" alanına elle girilir,
+tarayıcıda saklanır ve `reviewedBy` olarak gönderilir; boşsa onay yapılmaz.
+
+Adresleme: doğal anahtarı olan kaynak numarasıyla (sipariş, sipariş içindeki pano), olmayan id ile
+(görsel, cihaz). Liste uçlarındaki sayımlar tek sorguda alınır; testler sorgu sayısını doğrular.
 
 `POST /api/images` alanları:
 
@@ -143,19 +185,23 @@ API farklı bir adresteyse: `API_URL=http://host:port npm run dev`.
 
 | Ekran | Yol | Durum |
 |---|---|---|
-| Siparişler | `/orders` | Sipariş/pano no ile çalışma alanını açar. Sipariş listesi API'si yok. |
-| Pano çalışma alanı | `/orders/:orderNo/panels/:panelNo` | Cihaz türü seçimi, çoklu yükleme, okunan alanların düzenlenmesi çalışıyor. |
-| Onay bekleyenler | `/pending` | API yok, boş durum gösterir. |
+| Siparişler | `/orders` | Sunucu tarafı arama (250 ms), pano/cihaz sayıları ve durum. Listede olmayan pano sipariş/pano no ile açılır. |
+| Sipariş | `/orders/:orderNo` | Panolar PL sırasıyla, cihaz/fotoğraf sayısı ve durum; satır çalışma alanını açar. |
+| Pano çalışma alanı | `/orders/:orderNo/panels/:panelNo` | Fotoğraflar API'den; `?image=<id>` o fotoğrafı seçili açar. Cihaz türü seçimi, çoklu yükleme, alan düzenleme. |
+| Onay bekleyenler | `/pending` | Tüm siparişlerde bekleyen fotoğraflar, en yeni üstte; satır panoyu o fotoğraf seçili açar. Menüde sayı rozeti. |
 | Rapor | `/orders/:orderNo/report` | API yok, boş durum gösterir. |
 
 Çalışma alanıyla ilgili notlar:
 
 - Kalite kontrolünden geçemeyen fotoğraf (`422`) listede uyarıyla kalır, sebebi Türkçe yazılır ve
   "Yeniden çek" ile aynı satırda tekrar yüklenebilir.
-- Bir panonun fotoğraflarını listeleyen API olmadığından, bu tarayıcıdan yüklenen görsel id'leri
-  `localStorage`'da pano bazında tutulur ve `GET /api/images/:id` ile tekrar okunur.
 - Sağdaki form seçili cihaz türünün alanlarını gösterir (`GET /api/device-types`); fotoğraf seçilince tür
   fotoğrafınkine geçer. Fotoğraf olmadan da değerler elle girilebilir. Birleştirme anahtarı zorunlu işaretlidir.
 - OCR bağlı olmadığından alanlar boş ve skorsuz gelir. Skor gelince renkler ≥80 / 50–79 / <50
   eşikleriyle uygulanır.
-- "Onayla ve kaydet" ve "Atla" butonları onay API'si eklenene kadar pasif.
+- "Onayla ve kaydet" değerleri cihaz kaydına yazar; çelişen alanlar yazılmaz, mesajda listelenir. Başka panoda kayıtlı
+  cihaz için uyarı ve "Bu panoya taşı" butonu çıkar. Onaydan sonra sıradaki bekleyen fotoğrafa geçilir.
+  "Atla" sunucuya gitmez, sonraki fotoğrafa geçer. Son alanda Enter onaylar.
+- Gönderilen değerler input'ların o anki içeriğinden okunur (barkod okuyucu gibi hızlı girişte son karakterler
+  kaybolmasın diye).
+- Menüdeki onay bekleyen sayısı her sayfa geçişinde ve yüklemeden sonra yeniden okunur.

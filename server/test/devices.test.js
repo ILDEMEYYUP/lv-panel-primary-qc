@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { makeImage } from './fixtures.js';
+
+// Diğer test dosyalarıyla paralel çalışabilmesi için ayrı bir veritabanı kullanılır.
+const uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lv-qc-devices-'));
+process.env.UPLOAD_DIR = uploadDir;
+process.env.DB_NAME = 'lv_panel_qc_devices_test';
+const { createApp } = await import('../src/app.js');
+const { dataSource } = await import('../src/db/dataSource.js');
+const { dropDatabase, ensureDatabase } = await import('../src/db/admin.js');
+
+let server;
+let baseUrl;
+const originalInfo = console.info;
+
+before(async () => {
+  await dropDatabase(process.env.DB_NAME);
+  await ensureDatabase(process.env.DB_NAME);
+  await dataSource.initialize();
+  await dataSource.runMigrations();
+  server = createApp().listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  baseUrl = `http://localhost:${server.address().port}/api`;
+});
+
+after(async () => {
+  console.info = originalInfo;
+  server?.close();
+  if (dataSource.isInitialized) await dataSource.destroy();
+  await dropDatabase(process.env.DB_NAME);
+  await fs.rm(uploadDir, { recursive: true, force: true });
+});
+
+async function upload({ orderNo = '7024000001', panelNo = '11', deviceType = 'circuit_breaker' } = {}) {
+  const form = new FormData();
+  form.append('image', new Blob([await makeImage.goodJpeg()], { type: 'image/jpeg' }), 'foto.jpg');
+  form.append('deviceType', deviceType);
+  if (orderNo) form.append('orderNo', orderNo);
+  if (panelNo) form.append('panelNo', panelNo);
+  const res = await fetch(`${baseUrl}/images`, { method: 'POST', body: form });
+  assert.equal(res.status, 201);
+  return res.json();
+}
+
+async function commit(body) {
+  const res = await fetch(`${baseUrl}/devices/commit`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ reviewedBy: 'E. İldem', ...body }),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+async function deviceCount(mergeKey) {
+  const [row] = await dataSource.query('SELECT COUNT(*) AS n FROM devices WHERE mergeKey = @0', [mergeKey]);
+  return row.n;
+}
+
+const valueOf = (device, key) => device.fields.find((f) => f.key === key)?.value;
+
+describe('POST /api/devices/commit — merging photos of one device (§3.2)', () => {
+  const ID = 'OE/260603600069';
+  let front;
+
+  it('creates the device from the first photo and fills what was given', async () => {
+    front = await upload();
+    const { status, body } = await commit({
+      imageId: front.id,
+      deviceType: 'circuit_breaker',
+      fields: { yellowLabel: '-QA1 -LBB01', tag: 'QA1', designation: 'LBB01', idNo: ID, ratedCurrent: '5000A' },
+    });
+    assert.equal(status, 200);
+    assert.equal(body.created, true);
+    assert.deepEqual(body.conflicts, []);
+    assert.deepEqual(body.filled.sort(), ['designation', 'idNo', 'ratedCurrent', 'tag', 'yellowLabel']);
+    assert.deepEqual([body.device.tag, body.device.designation, body.device.yellowLabel], ['QA1', 'LBB01', '-QA1 -LBB01']);
+    assert.equal(valueOf(body.device, 'ratedCurrent'), '5000A');
+    assert.equal(body.device.fields.find((f) => f.key === 'idNo').sourceImageId, front.id);
+
+    const image = await (await fetch(`${baseUrl}/images/${front.id}`)).json();
+    assert.equal(image.status, 'reviewed');
+    assert.equal(image.deviceId, body.device.id);
+  });
+
+  it('merges a second photo of the same device: one device, empty fields filled', async () => {
+    const side = await upload();
+    const { status, body } = await commit({
+      imageId: side.id,
+      deviceType: 'circuit_breaker',
+      fields: { idNo: ID, productCode: '3WA1350-5FE61-1AA4', productOptions: 'Z B40 D80 F40 R30' },
+    });
+    assert.equal(status, 200);
+    assert.equal(body.created, false);
+    assert.equal(await deviceCount(ID), 1);
+    assert.deepEqual(body.filled.sort(), ['productCode', 'productOptions']);
+    assert.deepEqual(body.conflicts, []);
+    // Values from the first photo are still there.
+    assert.equal(valueOf(body.device, 'ratedCurrent'), '5000A');
+    assert.equal(valueOf(body.device, 'productCode'), '3WA1350-5FE61-1AA4');
+  });
+
+  it('does not overwrite a conflicting value: reports it and still succeeds', async () => {
+    const third = await upload();
+    const { status, body } = await commit({
+      imageId: third.id,
+      deviceType: 'circuit_breaker',
+      fields: { idNo: ID, ratedCurrent: '500OA', designation: 'LBB01', productCode: '3WA1350-5FE61-1AA4' },
+    });
+    assert.equal(status, 200);
+    assert.equal(await deviceCount(ID), 1);
+    assert.deepEqual(body.filled, []);
+    assert.deepEqual(body.conflicts, [{ key: 'ratedCurrent', existing: '5000A', incoming: '500OA' }]);
+    assert.equal(valueOf(body.device, 'ratedCurrent'), '5000A');
+  });
+
+  it('records the review on every image field: approved when unchanged, corrected otherwise', async () => {
+    const rows = await dataSource.query(
+      'SELECT [key], reviewStatus, reviewedValue, reviewedBy FROM image_fields WHERE imageId = @0',
+      [front.id],
+    );
+    const byKey = Object.fromEntries(rows.map((r) => [r.key, r]));
+    // Nothing was extracted (OCR not wired): typed values are corrections, untouched empties are approved.
+    assert.equal(byKey.idNo.reviewStatus, 'corrected');
+    assert.equal(byKey.idNo.reviewedValue, ID);
+    assert.equal(byKey.productCode.reviewStatus, 'approved');
+    assert.equal(byKey.productCode.reviewedValue, null);
+    assert.ok(rows.every((r) => r.reviewedBy === 'E. İldem'));
+  });
+
+  it('refuses to review the same image twice', async () => {
+    const { status, body } = await commit({ imageId: front.id, deviceType: 'circuit_breaker', fields: { idNo: ID } });
+    assert.equal(status, 409);
+    assert.equal(body.error.code, 'IMAGE_ALREADY_REVIEWED');
+  });
+});
+
+describe('POST /api/devices/commit — device in another panel', () => {
+  const ID = 'OE/260603600079';
+  let deviceId;
+
+  it('answers 409 with the existing device and changes nothing', async () => {
+    deviceId = (await commit({ imageId: (await upload({ panelNo: '5' })).id, deviceType: 'circuit_breaker', fields: { idNo: ID } }))
+      .body.device.id;
+
+    const elsewhere = await upload({ panelNo: '11' });
+    const { status, body } = await commit({ imageId: elsewhere.id, deviceType: 'circuit_breaker', fields: { idNo: ID, tag: 'QA1' } });
+    assert.equal(status, 409);
+    assert.equal(body.error.code, 'DEVICE_EXISTS_IN_ANOTHER_PANEL');
+    assert.deepEqual({ ...body.existingDevice, panelId: undefined }, { id: deviceId, panelId: undefined, panelNo: '5', orderNo: '7024000001' });
+
+    // The transaction rolled back: the image is still pending and the device was not touched.
+    const image = await (await fetch(`${baseUrl}/images/${elsewhere.id}`)).json();
+    assert.deepEqual([image.status, image.deviceId], ['uploaded', null]);
+    assert.equal((await (await fetch(`${baseUrl}/devices/${deviceId}`)).json()).tag, null);
+  });
+
+  it('moves the device when the same request comes back with confirmMove', async () => {
+    const logged = [];
+    console.info = (line) => logged.push(line);
+    const elsewhere = await upload({ panelNo: '11' });
+    const { status, body } = await commit({
+      imageId: elsewhere.id, deviceType: 'circuit_breaker', fields: { idNo: ID, tag: 'QA1' }, confirmMove: true,
+    });
+    console.info = originalInfo;
+
+    assert.equal(status, 200);
+    assert.equal(body.moved, true);
+    assert.equal(body.device.id, deviceId);
+    assert.equal((await (await fetch(`${baseUrl}/devices/${deviceId}`)).json()).panelNo, '11');
+    assert.match(logged.join('\n'), /moved device .* by E\. İldem/);
+  });
+});
+
+describe('POST /api/devices/commit — merge key and validation', () => {
+  async function expect400(fields, code, field, extra = {}) {
+    const image = await upload();
+    const { status, body } = await commit({ imageId: image.id, deviceType: 'circuit_breaker', fields, ...extra });
+    assert.equal(status, 400);
+    assert.equal(body.error.code, code);
+    if (field) assert.equal(body.field, field);
+  }
+
+  it('requires the merge key and says which field', async () => {
+    await expect400({ tag: 'QA1' }, 'MERGE_KEY_REQUIRED', 'idNo');
+    await expect400({ idNo: '   ' }, 'MERGE_KEY_REQUIRED', 'idNo');
+  });
+
+  it('checks the merge key format and says which field', async () => {
+    await expect400({ idNo: 'OE260602500081' }, 'INVALID_MERGE_KEY', 'idNo');
+    await expect400({ idNo: 'OE/2606036000' }, 'INVALID_MERGE_KEY', 'idNo');
+    const ct = await upload({ deviceType: 'current_transformer' });
+    const res = await commit({ imageId: ct.id, deviceType: 'current_transformer', fields: { serialNumber: '26 06' } });
+    assert.deepEqual([res.status, res.body.field], [400, 'serialNumber']);
+  });
+
+  it('normalises the ID No to upper case', async () => {
+    const image = await upload();
+    const { body } = await commit({ imageId: image.id, deviceType: 'circuit_breaker', fields: { idNo: ' oe/260000000999 ' } });
+    assert.equal(body.device.mergeKey, 'OE/260000000999');
+  });
+
+  it('rejects unknown fields, a missing reviewer, a type mismatch and non-devices', async () => {
+    await expect400({ idNo: 'OE/260000000998', mlfb: 'x' }, 'UNKNOWN_FIELD', 'mlfb');
+    await expect400({ idNo: 'OE/260000000998' }, 'REVIEWER_REQUIRED', undefined, { reviewedBy: ' ' });
+
+    const ct = await upload({ deviceType: 'current_transformer' });
+    const mismatch = await commit({ imageId: ct.id, deviceType: 'circuit_breaker', fields: { idNo: 'OE/260000000998' } });
+    assert.equal(mismatch.body.error.code, 'DEVICE_TYPE_MISMATCH');
+
+    const label = await upload({ deviceType: 'panel_label' });
+    const notDevice = await commit({ imageId: label.id, deviceType: 'panel_label', fields: { orderNo: '7024000001' } });
+    assert.equal(notDevice.body.error.code, 'NOT_A_DEVICE');
+  });
+
+  it('keeps devices of different types apart even with the same number', async () => {
+    const ct = await upload({ deviceType: 'current_transformer' });
+    const relay = await upload({ deviceType: 'relay' });
+    const a = await commit({ imageId: ct.id, deviceType: 'current_transformer', fields: { serialNumber: '26000777' } });
+    const b = await commit({ imageId: relay.id, deviceType: 'relay', fields: { serialNumber: '26000777' } });
+    assert.deepEqual([a.body.created, b.body.created], [true, true]);
+    assert.notEqual(a.body.device.id, b.body.device.id);
+  });
+
+  it('creates one device when two photos of a new device are approved at the same time', async () => {
+    const [x, y] = await Promise.all([upload(), upload()]);
+    const ID = 'OE/260000000555';
+    const results = await Promise.all([
+      commit({ imageId: x.id, deviceType: 'circuit_breaker', fields: { idNo: ID, ratedCurrent: '1000A' } }),
+      commit({ imageId: y.id, deviceType: 'circuit_breaker', fields: { idNo: ID, ratedCurrent: '1000A' } }),
+    ]);
+    assert.deepEqual(results.map((r) => r.status), [200, 200]);
+    assert.deepEqual(results.map((r) => r.body.created).sort(), [false, true]);
+    assert.equal(await deviceCount(ID), 1);
+  });
+});

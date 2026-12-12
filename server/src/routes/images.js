@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { IMAGE_STATUS } from '../db/entities/Image.js';
 import { emptyFields, isDeviceType, listDeviceTypes } from '../devices/deviceTypes.js';
-import { HttpError } from '../errors.js';
+import { HttpError, isUuid } from '../errors.js';
 import { singleImage } from '../middleware/upload.js';
 import * as imageRepository from '../repositories/imageRepository.js';
 import { convertToWebp } from '../services/imageConverter.js';
@@ -69,12 +69,23 @@ router.post('/images', singleImage('image'), async (req, res) => {
     throw err;
   }
 
-  res.status(201).json(toResponse(record));
+  res.status(201).json(toImageResponse(record));
+});
+
+// /images/:id'den önce tanımlanmalı, yoksa "pending" görsel id'si sanılır.
+router.get('/images/pending', async (req, res) => {
+  const limit = parseLimit(req.query.limit);
+  const images = await imageRepository.listPending({ limit });
+  res.json(images.map((image) => ({ ...image, file: { url: imageFileUrl(image.id) } })));
+});
+
+router.get('/images/pending/count', async (req, res) => {
+  res.json({ count: await imageRepository.countPending() });
 });
 
 router.get('/images/:id', async (req, res) => {
   const record = await findOrThrow(req.params.id);
-  res.json(toResponse(record));
+  res.json(toImageResponse(record));
 });
 
 router.get('/images/:id/file', async (req, res) => {
@@ -82,15 +93,29 @@ router.get('/images/:id/file', async (req, res) => {
   res.type(record.file.mimeType).sendFile(imageFilePath(record.file.name));
 });
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 async function findOrThrow(id) {
-  // Geçersiz GUID SQL Server'da dönüşüm hatası verir; sorguya gitmeden 404 dönülür.
-  const record = UUID_PATTERN.test(id) ? await imageRepository.findById(id) : null;
+  const record = isUuid(id) ? await imageRepository.findById(id) : null;
   if (!record) throw new HttpError(404, 'NOT_FOUND', 'Image does not found.');
   return record;
 }
 
-function toResponse({ file: { name, ...file }, ...record }) {
-  return { ...record, file: { ...file, url: `/api/images/${record.id}/file` } };
+const DEFAULT_LIMIT = 100;
+const MAX_LIMIT = 500;
+
+function parseLimit(value) {
+  if (value === undefined) return DEFAULT_LIMIT;
+  const limit = Number(value);
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
+    throw new HttpError(400, 'INVALID_LIMIT', `limit must be an integer between 1 and ${MAX_LIMIT}.`);
+  }
+  return limit;
+}
+
+function imageFileUrl(id) {
+  return `/api/images/${id}/file`;
+}
+
+// Diskteki dosya adı dışarı verilmez; yerine dosyanın adresi döner.
+export function toImageResponse({ file: { name, ...file }, ...record }) {
+  return { ...record, file: { ...file, url: imageFileUrl(record.id) } };
 }

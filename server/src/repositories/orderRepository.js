@@ -1,0 +1,134 @@
+import { dataSource } from '../db/dataSource.js';
+import { PENDING_STATUSES } from '../db/entities/Image.js';
+
+// Sipariş ve pano listeleri sayımlarıyla birlikte tek sorguda okunur (N+1 yok):
+// cihaz/görsel sayıları önce pano bazında, sonra sipariş bazında toplanır.
+const pendingList = PENDING_STATUSES.map((s) => `'${s}'`).join(', ');
+
+const PANEL_STATS = `
+  panelStats AS (
+    SELECT p.id, p.orderId, p.panelNo, p.position, p.isEmpty, p.lot, p.panoSira, p.typical, p.createdAt,
+           ISNULL(d.deviceCount, 0) AS deviceCount,
+           ISNULL(i.imageCount, 0) AS imageCount,
+           ISNULL(i.pendingCount, 0) AS pendingCount
+    FROM panels p
+    LEFT JOIN (SELECT panelId, COUNT(*) AS deviceCount FROM devices GROUP BY panelId) d ON d.panelId = p.id
+    LEFT JOIN (
+      SELECT panelId, COUNT(*) AS imageCount,
+             SUM(CASE WHEN status IN (${pendingList}) THEN 1 ELSE 0 END) AS pendingCount
+      FROM images WHERE panelId IS NOT NULL GROUP BY panelId
+    ) i ON i.panelId = p.id
+  )`;
+
+// Panosu olmayan siparişe yüklenen görseller de siparişin sayımına girer; bu yüzden görseller
+// sipariş bazında ayrıca toplanır.
+const ORDER_SUMMARY = `
+  WITH ${PANEL_STATS},
+  orderPanels AS (
+    SELECT orderId, COUNT(*) AS panelCount, SUM(deviceCount) AS deviceCount,
+           SUM(CASE WHEN isEmpty = 1 OR deviceCount > 0 THEN 1 ELSE 0 END) AS coveredPanelCount
+    FROM panelStats GROUP BY orderId
+  ),
+  orderImages AS (
+    SELECT orderId, COUNT(*) AS imageCount,
+           SUM(CASE WHEN status IN (${pendingList}) THEN 1 ELSE 0 END) AS pendingCount
+    FROM images WHERE orderId IS NOT NULL GROUP BY orderId
+  )
+  SELECT o.orderNo, o.customer, o.cubicleType, o.controlledBy, o.createdAt,
+         ISNULL(op.panelCount, 0) AS panelCount,
+         ISNULL(op.coveredPanelCount, 0) AS coveredPanelCount,
+         ISNULL(op.deviceCount, 0) AS deviceCount,
+         ISNULL(oi.imageCount, 0) AS imageCount,
+         ISNULL(oi.pendingCount, 0) AS pendingCount
+  FROM orders o
+  LEFT JOIN orderPanels op ON op.orderId = o.id
+  LEFT JOIN orderImages oi ON oi.orderId = o.id`;
+
+// q sipariş numarası veya müşteride geçen metin olarak aranır; %, _ ve [ joker değil, harf olarak.
+export async function listOrders({ q } = {}) {
+  const term = q?.trim();
+  const rows = term
+    ? await dataSource.query(
+        `${ORDER_SUMMARY} WHERE o.orderNo LIKE @0 ESCAPE '\\' OR o.customer LIKE @0 ESCAPE '\\'
+         ORDER BY o.createdAt DESC, o.orderNo`,
+        [`%${escapeLike(term)}%`],
+      )
+    : await dataSource.query(`${ORDER_SUMMARY} ORDER BY o.createdAt DESC, o.orderNo`);
+  return rows.map(toOrder);
+}
+
+export async function findOrder(orderNo) {
+  const [row] = await dataSource.query(`${ORDER_SUMMARY} WHERE o.orderNo = @0`, [orderNo]);
+  return row ? toOrder(row) : null;
+}
+
+// Seed'den gelen panolar PL sırasıyla (position), sonradan yüklemeyle açılanlar en sonda.
+export async function listPanels(orderNo) {
+  const rows = await dataSource.query(
+    `WITH ${PANEL_STATS}
+     SELECT ps.* FROM panelStats ps JOIN orders o ON o.id = ps.orderId
+     WHERE o.orderNo = @0
+     ORDER BY CASE WHEN ps.position IS NULL THEN 1 ELSE 0 END, ps.position, ps.id`,
+    [orderNo],
+  );
+  return rows.map(toPanel);
+}
+
+export async function findPanel(orderNo, panelNo) {
+  const [row] = await dataSource.query(
+    `WITH ${PANEL_STATS}
+     SELECT ps.*, o.orderNo, o.customer, o.cubicleType, o.controlledBy
+     FROM panelStats ps JOIN orders o ON o.id = ps.orderId
+     WHERE o.orderNo = @0 AND ps.panelNo = @1`,
+    [orderNo, panelNo],
+  );
+  if (!row) return null;
+  return {
+    ...toPanel(row),
+    order: { orderNo: row.orderNo, customer: row.customer, cubicleType: row.cubicleType, controlledBy: row.controlledBy },
+  };
+}
+
+function escapeLike(value) {
+  return value.replace(/[\\%_[]/g, (c) => `\\${c}`);
+}
+
+// Durum: hiç cihaz/görsel yoksa başlanmadı; bekleyen görsel yoksa ve her pano ya cihazlı ya da
+// "boş" işaretliyse tamamlandı; diğer her durumda devam ediyor. Bekleyen sayısı ayrıca döner.
+function toOrder(row) {
+  let status = 'in_progress';
+  if (row.deviceCount === 0 && row.imageCount === 0) status = 'not_started';
+  else if (row.pendingCount === 0 && row.panelCount > 0 && row.coveredPanelCount === row.panelCount) status = 'completed';
+  return {
+    orderNo: row.orderNo,
+    customer: row.customer,
+    cubicleType: row.cubicleType,
+    controlledBy: row.controlledBy,
+    panelCount: row.panelCount,
+    deviceCount: row.deviceCount,
+    imageCount: row.imageCount,
+    pendingCount: row.pendingCount,
+    status,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+function toPanel(row) {
+  let status = 'in_progress';
+  if (row.isEmpty && row.pendingCount === 0) status = 'completed';
+  else if (row.deviceCount === 0 && row.imageCount === 0) status = 'not_started';
+  else if (row.pendingCount === 0 && row.deviceCount > 0) status = 'completed';
+  return {
+    id: row.id,
+    panelNo: row.panelNo,
+    position: row.position,
+    isEmpty: Boolean(row.isEmpty),
+    lot: row.lot,
+    panoSira: row.panoSira,
+    typical: row.typical,
+    deviceCount: row.deviceCount,
+    imageCount: row.imageCount,
+    pendingCount: row.pendingCount,
+    status,
+  };
+}

@@ -10,6 +10,9 @@ export const IMAGE_STATUS = Object.freeze({
   REVIEWED: 'reviewed',
 });
 
+// Operatörün henüz onaylamadığı görseller: onay bekleyenler kuyruğu.
+export const PENDING_STATUSES = Object.freeze([IMAGE_STATUS.UPLOADED, IMAGE_STATUS.EXTRACTED]);
+
 const statusList = Object.values(IMAGE_STATUS).map((s) => `'${s}'`).join(', ');
 
 export const Image = new EntitySchema({

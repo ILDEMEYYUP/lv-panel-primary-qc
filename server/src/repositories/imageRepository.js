@@ -1,5 +1,6 @@
 import { dataSource } from '../db/dataSource.js';
-import { Image } from '../db/entities/Image.js';
+import { In } from 'typeorm';
+import { Image, PENDING_STATUSES } from '../db/entities/Image.js';
 import { Order } from '../db/entities/Order.js';
 import { Panel } from '../db/entities/Panel.js';
 import { DEVICE_TYPES } from '../devices/deviceTypes.js';
@@ -31,6 +32,31 @@ export async function findById(id) {
   return image ? toRecord(image) : null;
 }
 
+// Panonun görselleri en yenisi üstte; alanlar aynı sorgudaki join ile gelir.
+export async function listByPanel(panelId) {
+  const images = await dataSource.getRepository(Image).find({
+    where: { panelId },
+    relations: { order: true, panel: true, fields: true },
+    order: { createdAt: 'DESC', fields: { id: 'ASC' } },
+  });
+  return images.map(toRecord);
+}
+
+// Onay bekleyenler: tüm siparişlerde, en yenisi üstte. Liste için alanlar gerekmez.
+export async function listPending({ limit }) {
+  const images = await dataSource.getRepository(Image).find({
+    where: { status: In(PENDING_STATUSES) },
+    relations: { order: true, panel: true },
+    order: { createdAt: 'DESC' },
+    take: limit,
+  });
+  return images.map(toSummary);
+}
+
+export function countPending() {
+  return dataSource.getRepository(Image).countBy({ status: In(PENDING_STATUSES) });
+}
+
 // Aynı sipariş/pano için eşzamanlı iki yüklemede ikisi de insert'e girebilir;
 // unique kısıtına takılan taraf kaydı tekrar okur.
 async function findOrCreate(manager, entity, where) {
@@ -45,9 +71,7 @@ async function findOrCreate(manager, entity, where) {
   }
 }
 
-function toRecord(image) {
-  const definitions = DEVICE_TYPES[image.deviceType]?.fields ?? [];
-  const stored = new Map(image.fields.map((f) => [f.key, f]));
+function toSummary(image) {
   return {
     // SQL Server uniqueidentifier değerlerini büyük harfle döndürür
     id: image.id.toLowerCase(),
@@ -55,6 +79,21 @@ function toRecord(image) {
     orderNo: image.order?.orderNo ?? null,
     panelNo: image.panel?.panelNo ?? null,
     status: image.status,
+    original: { name: image.originalName, mimeType: image.originalMimeType, size: image.originalSize },
+    createdAt: image.createdAt.toISOString(),
+  };
+}
+
+function toRecord(image) {
+  const definitions = DEVICE_TYPES[image.deviceType]?.fields ?? [];
+  const stored = new Map(image.fields.map((f) => [f.key, f]));
+  return {
+    id: image.id.toLowerCase(),
+    deviceType: image.deviceType,
+    orderNo: image.order?.orderNo ?? null,
+    panelNo: image.panel?.panelNo ?? null,
+    status: image.status,
+    deviceId: image.deviceId,
     file: {
       name: image.fileName,
       mimeType: image.mimeType,
@@ -78,6 +117,8 @@ function toRecord(image) {
       label,
       value: stored.get(key)?.value ?? null,
       confidence: stored.get(key)?.confidence ?? null,
+      reviewStatus: stored.get(key)?.reviewStatus ?? 'pending',
+      reviewedValue: stored.get(key)?.reviewedValue ?? null,
     })),
     createdAt: image.createdAt.toISOString(),
   };

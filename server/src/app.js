@@ -1,7 +1,9 @@
 import express from 'express';
 import { dataSource } from './db/dataSource.js';
 import { HttpError } from './errors.js';
+import { router as devicesRouter } from './routes/devices.js';
 import { router as imagesRouter } from './routes/images.js';
+import { router as ordersRouter } from './routes/orders.js';
 
 export function createApp() {
   const app = express();
@@ -14,8 +16,18 @@ export function createApp() {
         'GET  /api/health',
         'GET  /api/device-types',
         'POST /api/images',
+        'GET  /api/images/pending?limit=',
+        'GET  /api/images/pending/count',
         'GET  /api/images/:id',
         'GET  /api/images/:id/file',
+        'GET  /api/orders?q=',
+        'GET  /api/orders/:orderNo',
+        'GET  /api/orders/:orderNo/panels',
+        'GET  /api/orders/:orderNo/panels/:panelNo',
+        'GET  /api/orders/:orderNo/panels/:panelNo/images',
+        'GET  /api/orders/:orderNo/panels/:panelNo/devices',
+        'POST /api/devices/commit',
+        'GET  /api/devices/:id',
       ],
     });
   });
@@ -28,6 +40,8 @@ export function createApp() {
     }
   });
   app.use('/api', imagesRouter);
+  app.use('/api', ordersRouter);
+  app.use('/api', devicesRouter);
 
   app.use((req, res) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Endpoint does not found.' } });
@@ -35,7 +49,7 @@ export function createApp() {
 
   app.use((err, req, res, next) => {
     if (err instanceof HttpError) {
-      return res.status(err.status).json({ error: { code: err.code, message: err.message } });
+      return res.status(err.status).json({ error: { code: err.code, message: err.message }, ...err.extra });
     }
     console.error(err);
     res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred.' } });

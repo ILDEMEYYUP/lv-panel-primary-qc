@@ -1,0 +1,186 @@
+import { dataSource } from '../db/dataSource.js';
+import { Device } from '../db/entities/Device.js';
+import { DeviceField } from '../db/entities/DeviceField.js';
+import { IMAGE_STATUS, Image } from '../db/entities/Image.js';
+import { ImageField } from '../db/entities/ImageField.js';
+import { Panel } from '../db/entities/Panel.js';
+import { DEVICE_COLUMNS, DEVICE_TYPES, isDeviceType } from '../devices/deviceTypes.js';
+import { HttpError, isUuid } from '../errors.js';
+
+// Kolon uzunlukları (entity'lerle aynı); daha uzun değer SQL'de 500 yerine burada 400 olur.
+const MAX_LENGTH = { tag: 50, designation: 50, yellowLabel: 200 };
+const MAX_FIELD_LENGTH = 500;
+const MAX_REVIEWER_LENGTH = 100;
+
+// Operatörün onayladığı değerleri cihaz kaydına yazar (proje dokümanı §3.2, §4.3).
+// Tamamı tek transaction: cihaz bul/oluştur → değerleri birleştir → görselin alanlarını ve
+// durumunu güncelle. Çelişkiler sessizce çözülmez:
+//  - cihaz başka panodaysa 409 döner; operatör "taşı" derse aynı istek confirmMove ile tekrar gelir,
+//  - kayıtlı değerle çelişen alan yazılmaz, conflicts'te döner (istek yine başarılıdır).
+export async function commitDevice(body) {
+  const { imageId, deviceType, values, mergeKey, confirmMove, reviewedBy } = parseRequest(body);
+
+  return dataSource.transaction(async (manager) => {
+    const image = await manager.getRepository(Image).findOne({ where: { id: imageId }, relations: { fields: true } });
+    if (!image) throw new HttpError(404, 'IMAGE_NOT_FOUND', 'Image not found.');
+    if (image.status === IMAGE_STATUS.REVIEWED) {
+      throw new HttpError(409, 'IMAGE_ALREADY_REVIEWED', 'This image has already been reviewed.');
+    }
+    if (image.deviceType !== deviceType) {
+      throw new HttpError(400, 'DEVICE_TYPE_MISMATCH', `The image was uploaded as ${image.deviceType}, not ${deviceType}.`);
+    }
+    if (!image.panelId) {
+      throw new HttpError(400, 'IMAGE_HAS_NO_PANEL', 'A device can only be recorded for an image uploaded to a panel.');
+    }
+
+    const { device, created, moved } = await findOrCreateDevice(manager, {
+      deviceType, mergeKey, panelId: image.panelId, confirmMove, reviewedBy,
+    });
+    const { filled, conflicts } = await mergeValues(manager, device, values, imageId);
+    await recordReview(manager, image, values, reviewedBy);
+    await manager.update(Image, image.id, { deviceId: device.id, status: IMAGE_STATUS.REVIEWED });
+
+    return { deviceId: device.id, created, moved, filled, conflicts };
+  });
+}
+
+// (deviceType, mergeKey) satırı UPDLOCK + HOLDLOCK ile okunur: aynı cihaz için eşzamanlı iki onay
+// sıraya girer, ikisi birden "yok" görüp iki kayıt açmaya çalışmaz.
+async function findOrCreateDevice(manager, { deviceType, mergeKey, panelId, confirmMove, reviewedBy }) {
+  const [row] = await manager.query(
+    'SELECT id FROM devices WITH (UPDLOCK, HOLDLOCK) WHERE deviceType = @0 AND mergeKey = @1',
+    [deviceType, mergeKey],
+  );
+  const devices = manager.getRepository(Device);
+
+  if (!row) {
+    const device = await devices.save({ panelId, deviceType, mergeKey });
+    return { device: { ...device, fields: [] }, created: true, moved: false };
+  }
+
+  const device = await devices.findOne({ where: { id: row.id }, relations: { fields: true } });
+  if (device.panelId === panelId) return { device, created: false, moved: false };
+
+  if (!confirmMove) {
+    const panel = await manager.getRepository(Panel).findOne({ where: { id: device.panelId }, relations: { order: true } });
+    throw new HttpError(
+      409,
+      'DEVICE_EXISTS_IN_ANOTHER_PANEL',
+      `${mergeKey} is already registered in panel ${panel.panelNo} of order ${panel.order.orderNo}.`,
+      { existingDevice: { id: device.id, panelId: panel.id, panelNo: panel.panelNo, orderNo: panel.order.orderNo } },
+    );
+  }
+
+  // Taşıma operatörün açık kararıdır; denetim tablosu olmadığından en azından loglanır.
+  console.info(
+    `[devices] moved device ${device.id} (${deviceType} ${mergeKey}) from panel ${device.panelId} to panel ${panelId}, by ${reviewedBy}`,
+  );
+  await devices.update(device.id, { panelId });
+  return { device: { ...device, panelId }, created: false, moved: true };
+}
+
+// Her değer için: kayıtta yoksa yazılır (filled), aynıysa dokunulmaz, farklıysa yazılmaz (conflicts).
+// Boş gelen değer hiçbir şeyi silmez.
+async function mergeValues(manager, device, values, imageId) {
+  const filled = [];
+  const conflicts = [];
+  const shouldWrite = (key, existing, incoming) => {
+    if (incoming == null) return false;
+    if (existing == null) {
+      filled.push(key);
+      return true;
+    }
+    if (existing !== incoming) conflicts.push({ key, existing, incoming });
+    return false;
+  };
+
+  const columnUpdates = {};
+  for (const key of DEVICE_COLUMNS) {
+    if (shouldWrite(key, device[key], values[key])) columnUpdates[key] = values[key];
+  }
+  if (Object.keys(columnUpdates).length > 0) await manager.update(Device, device.id, columnUpdates);
+
+  const fieldRepo = manager.getRepository(DeviceField);
+  const stored = new Map(device.fields.map((f) => [f.key, f]));
+  for (const [key, incoming] of Object.entries(values)) {
+    if (DEVICE_COLUMNS.includes(key)) continue;
+    const row = stored.get(key);
+    if (shouldWrite(key, row?.value ?? null, incoming)) {
+      await fieldRepo.save({ ...row, deviceId: device.id, key, value: incoming, sourceImageId: imageId });
+    }
+  }
+  return { filled, conflicts };
+}
+
+// Görselden okunan her alan için operatörün kararı: okunanı aynen onayladıysa approved,
+// değiştirdiyse corrected. Eski yüklemelerde olmayan alan satırları burada açılır.
+async function recordReview(manager, image, values, reviewedBy) {
+  const repo = manager.getRepository(ImageField);
+  const stored = new Map(image.fields.map((f) => [f.key, f]));
+  const reviewedAt = new Date();
+  for (const { key } of DEVICE_TYPES[image.deviceType].fields) {
+    const row = stored.get(key);
+    const incoming = values[key] ?? null;
+    await repo.save({
+      ...row,
+      imageId: image.id,
+      key,
+      reviewStatus: incoming === (row?.value ?? null) ? 'approved' : 'corrected',
+      reviewedValue: incoming,
+      reviewedBy,
+      reviewedAt,
+    });
+  }
+}
+
+function parseRequest(body) {
+  const { imageId, deviceType, fields = {}, confirmMove = false, reviewedBy } = body ?? {};
+
+  if (!isUuid(imageId)) throw new HttpError(404, 'IMAGE_NOT_FOUND', 'Image not found.');
+  if (!isDeviceType(deviceType)) throw new HttpError(400, 'INVALID_DEVICE_TYPE', 'Unknown device type.');
+  const definition = DEVICE_TYPES[deviceType];
+  if (!definition.mergeKey) {
+    throw new HttpError(400, 'NOT_A_DEVICE', `${deviceType} is not a device and cannot be committed.`);
+  }
+
+  const reviewer = typeof reviewedBy === 'string' ? reviewedBy.trim() : '';
+  if (!reviewer || reviewer.length > MAX_REVIEWER_LENGTH) {
+    throw new HttpError(400, 'REVIEWER_REQUIRED', `reviewedBy is required (max ${MAX_REVIEWER_LENGTH} characters).`);
+  }
+  if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) {
+    throw new HttpError(400, 'INVALID_FIELDS', 'fields must be an object.');
+  }
+
+  // Değerler kırpılır, boş metin "değer yok" sayılır. Tanımda olmayan alan kabul edilmez.
+  const known = new Map(definition.fields.map((f) => [f.key, f]));
+  const values = {};
+  for (const [key, raw] of Object.entries(fields)) {
+    if (!known.has(key)) throw new HttpError(400, 'UNKNOWN_FIELD', `${key} is not a field of ${deviceType}.`, { field: key });
+    if (raw != null && typeof raw !== 'string') {
+      throw new HttpError(400, 'INVALID_FIELD_VALUE', `${key} must be a string.`, { field: key });
+    }
+    const value = raw?.trim() || null;
+    const max = MAX_LENGTH[key] ?? MAX_FIELD_LENGTH;
+    if (value && value.length > max) {
+      throw new HttpError(400, 'FIELD_TOO_LONG', `${key} must be at most ${max} characters.`, { field: key });
+    }
+    values[key] = value;
+  }
+
+  const keyField = known.get(definition.mergeKey);
+  let mergeKey = values[keyField.key];
+  if (!mergeKey) {
+    throw new HttpError(400, 'MERGE_KEY_REQUIRED', `${keyField.key} is required to record a ${deviceType}.`, {
+      field: keyField.key,
+    });
+  }
+  if (keyField.uppercase) mergeKey = mergeKey.toUpperCase();
+  if (keyField.pattern && !new RegExp(keyField.pattern).test(mergeKey)) {
+    throw new HttpError(400, 'INVALID_MERGE_KEY', `${keyField.key} has an invalid format: expected ${keyField.format}.`, {
+      field: keyField.key,
+    });
+  }
+  values[keyField.key] = mergeKey;
+
+  return { imageId: imageId.toLowerCase(), deviceType, values, mergeKey, confirmMove: confirmMove === true, reviewedBy: reviewer };
+}
