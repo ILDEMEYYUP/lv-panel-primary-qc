@@ -16,3 +16,11 @@ export function uploadImage({ file, deviceType, orderNo, panelNo }) {
   if (panelNo) form.append('panelNo', panelNo);
   return request('/api/images', { method: 'POST', body: form });
 }
+
+export function getPendingImages({ limit } = {}) {
+  return request(`/api/images/pending${limit ? `?limit=${limit}` : ''}`);
+}
+
+export function getPendingCount() {
+  return request('/api/images/pending/count');
+}

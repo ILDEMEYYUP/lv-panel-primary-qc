@@ -1,19 +1,26 @@
 import {
+  IxButton,
   IxContent,
   IxContentHeader,
+  IxInput,
   IxMessageBar,
   IxSelect,
   IxSelectItem,
+  IxSpinner,
   IxTypography,
   IxUpload,
 } from '@siemens/ix-react';
 import { useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
+import { commitDevice } from '../api/devices.js';
 import { getDeviceTypes, getImage, uploadImage } from '../api/images.js';
+import { getPanel, listPanelImages } from '../api/orders.js';
 import { FieldsPanel } from '../components/FieldsPanel.jsx';
 import { PhotoList } from '../components/PhotoList.jsx';
-import { deviceTypeLabel, isQualityRejection, uploadErrorText } from '../lib/labels.js';
-import { addPanelImageId, loadPanelImageIds, removePanelImageId } from '../lib/storage.js';
+import { deviceTypeLabel, errorText, fieldErrorText, fieldLabel, isQualityRejection } from '../lib/labels.js';
+import { notifyPendingChanged } from '../lib/pending.js';
+import { orderPath } from '../lib/routes.js';
+import { loadReviewer, saveReviewer } from '../lib/storage.js';
 
 const DEFAULT_DEVICE_TYPE = 'circuit_breaker';
 
@@ -21,13 +28,25 @@ const DEFAULT_DEVICE_TYPE = 'circuit_breaker';
 // result beside it, corrects it and moves on to the next device without leaving the page.
 export function WorkspacePage() {
   const { orderNo, panelNo } = useParams();
+  const navigate = useNavigate();
+  // ?image=<id> opens the workspace with that image selected (e.g. from the pending queue).
+  const [searchParams] = useSearchParams();
+  const requestedImageId = searchParams.get('image');
 
   const [deviceTypes, setDeviceTypes] = useState([]);
   const [deviceType, setDeviceType] = useState(DEFAULT_DEVICE_TYPE);
-  const [rows, setRows] = useState([]);
+  const [panel, setPanel] = useState(null);
+  const [rows, setRows] = useState(null);
   const [selectedKey, setSelectedKey] = useState(null);
   const [drafts, setDrafts] = useState({});
   const [error, setError] = useState(null);
+  const [reviewer, setReviewer] = useState(loadReviewer);
+  const [reviewerMissing, setReviewerMissing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
+  // Outcome of the last approval: saved values and conflicts, or a device found in another panel.
+  const [result, setResult] = useState(null);
+  const [moveConflict, setMoveConflict] = useState(null);
 
   const retakeInput = useRef(null);
   const retakeKey = useRef(null);
@@ -36,36 +55,39 @@ export function WorkspacePage() {
   useEffect(() => {
     getDeviceTypes()
       .then(setDeviceTypes)
-      .catch((err) => setError(`Cihaz türleri alınamadı: ${uploadErrorText(err)}`));
+      .catch((err) => setError(`Cihaz türleri alınamadı: ${errorText(err)}`));
   }, []);
 
-  // Reload the photos this browser uploaded for the panel (see storage.js for why).
+  // A panel that does not exist yet (404) is a new one: it is created by its first upload.
   useEffect(() => {
     let cancelled = false;
-    const ids = loadPanelImageIds(orderNo, panelNo);
-    setRows(ids.map((id) => ({ key: id, status: 'loading', name: 'Fotoğraf' })));
+    setPanel(null);
+    setRows(null);
     setSelectedKey(null);
     setDrafts({});
 
-    Promise.allSettled(ids.map((id) => getImage(id))).then((results) => {
-      if (cancelled) return;
-      const loaded = [];
-      results.forEach((result, i) => {
-        if (result.status === 'fulfilled') {
-          loaded.push({ key: ids[i], status: 'uploaded', image: result.value });
-        } else if (result.reason.status === 404) {
-          removePanelImageId(orderNo, panelNo, ids[i]);
-        } else {
-          setError(`Bazı fotoğraflar alınamadı: ${uploadErrorText(result.reason)}`);
+    const ifExists = (promise, fallback) => promise.catch((err) => (err.status === 404 ? fallback : Promise.reject(err)));
+    Promise.all([ifExists(getPanel(orderNo, panelNo), null), ifExists(listPanelImages(orderNo, panelNo), [])])
+      .then(([p, images]) => {
+        if (cancelled) return;
+        setPanel(p);
+        setRows(images.map((image) => ({ key: image.id, status: 'uploaded', image })));
+        const initial = images.find((image) => image.id === requestedImageId) ?? images[0];
+        if (initial) {
+          setSelectedKey(initial.id);
+          setDeviceType(initial.deviceType);
         }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setRows([]);
+        setError(`Pano alınamadı: ${errorText(err)}`);
       });
-      setRows(loaded);
-      setSelectedKey(loaded[0]?.key ?? null);
-      if (loaded[0]) setDeviceType(loaded[0].image.deviceType);
-    });
     return () => {
       cancelled = true;
     };
+    // requestedImageId only picks the initial selection; it must not reload the panel.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderNo, panelNo]);
 
   useEffect(() => {
@@ -73,12 +95,31 @@ export function WorkspacePage() {
     return () => urls.forEach((url) => URL.revokeObjectURL(url));
   }, []);
 
-  const uploading = rows.some((row) => row.status === 'uploading');
-  const uploadedCount = rows.filter((row) => row.status === 'uploaded').length;
-  const selected = rows.find((row) => row.key === selectedKey && row.status === 'uploaded');
+  const loading = rows === null;
+  const uploading = !!rows?.some((row) => row.status === 'uploading');
+  const uploadedCount = rows?.filter((row) => row.status === 'uploaded').length ?? 0;
+  const selected = rows?.find((row) => row.key === selectedKey && row.status === 'uploaded');
   const typeDefinition = deviceTypes.find((type) => type.key === deviceType);
   // Values typed without a photo are kept per device type, so switching types does not mix them.
   const draftKey = selected ? selected.key : `manual:${deviceType}`;
+
+  // Uploads finish seconds later; by then the operator may have started typing. The latest
+  // selection and drafts are read from here, not from the closure of when the upload started.
+  const latest = useRef({});
+  latest.current = { selectedKey, drafts, draftKey };
+
+  // A finished upload is selected unless that would hide unsaved edits of another photo.
+  // Values typed with no photo selected belong to the photo that was being uploaded: they move to it.
+  function selectUploaded(key) {
+    const { selectedKey: current, drafts: currentDrafts, draftKey: currentDraftKey } = latest.current;
+    const typed = currentDrafts[currentDraftKey];
+    const hasEdits = typed && Object.values(typed).some((v) => v !== undefined);
+    if (current && current !== key && hasEdits) return;
+    if (!current && hasEdits) {
+      setDrafts((d) => ({ ...d, [key]: typed, [currentDraftKey]: undefined }));
+    }
+    setSelectedKey(key);
+  }
 
   function updateRow(key, patch) {
     setRows((current) => current.map((row) => (row.key === key ? { ...row, ...patch } : row)));
@@ -100,11 +141,11 @@ export function WorkspacePage() {
 
       try {
         const image = await uploadImage({ file, deviceType, orderNo, panelNo });
-        addPanelImageId(orderNo, panelNo, image.id);
         updateRow(key, { status: 'uploaded', image });
-        setSelectedKey(key);
+        selectUploaded(key);
+        notifyPendingChanged();
       } catch (err) {
-        updateRow(key, { status: 'failed', error: uploadErrorText(err), retake: isQualityRejection(err) });
+        updateRow(key, { status: 'failed', error: errorText(err), retake: isQualityRejection(err) });
       }
     }
   }
@@ -116,15 +157,87 @@ export function WorkspacePage() {
   }
 
   // A photo always belongs to one device type; selecting it switches the form to that type.
-  function selectPhoto(key) {
+  function selectPhoto(key, { keepResult = false } = {}) {
     const row = rows.find((r) => r.key === key);
     setSelectedKey(key);
+    setFieldErrors({});
+    setMoveConflict(null);
+    if (!keepResult) setResult(null);
     if (row?.image) setDeviceType(row.image.deviceType);
   }
 
   function changeDeviceType(type) {
     setDeviceType(type);
+    setFieldErrors({});
     if (selected && selected.image.deviceType !== type) setSelectedKey(null);
+  }
+
+  // The next photo still waiting for review, after the current one in list order (wrapping around).
+  function nextPendingKey(currentRows, currentKey) {
+    const pending = currentRows.filter((r) => r.status === 'uploaded' && r.image.status !== 'reviewed');
+    const index = currentRows.findIndex((r) => r.key === currentKey);
+    return (
+      pending.find((r) => currentRows.indexOf(r) > index)?.key ??
+      pending.find((r) => r.key !== currentKey)?.key ??
+      null
+    );
+  }
+
+  function changeReviewer(name) {
+    setReviewer(name);
+    saveReviewer(name);
+    if (name.trim()) setReviewerMissing(false);
+  }
+
+  // Approve: one request; a 409 is answered by the operator and the same request is sent again
+  // with confirmMove. Conflicting values are not an error: the rest was saved, the operator sees what was not.
+  async function approve(fields, { confirmMove = false } = {}) {
+    if (!reviewer.trim()) {
+      setReviewerMissing(true);
+      setError('Onaylamadan önce "Kontrol eden" alanına adını yaz.');
+      return;
+    }
+    const row = selected;
+    setSubmitting(true);
+    setError(null);
+    setFieldErrors({});
+    setMoveConflict(null);
+    setResult(null);
+    try {
+      const outcome = await commitDevice({
+        imageId: row.image.id,
+        deviceType: row.image.deviceType,
+        fields,
+        reviewedBy: reviewer.trim(),
+        confirmMove,
+      });
+      const image = await getImage(row.image.id);
+      const nextRows = rows.map((r) => (r.key === row.key ? { ...r, image } : r));
+      setRows(nextRows);
+      setDrafts((current) => ({ ...current, [row.key]: undefined }));
+      setResult({ ...outcome, deviceType: row.image.deviceType });
+      notifyPendingChanged();
+      const next = nextPendingKey(nextRows, row.key);
+      if (next) selectPhoto(next, { keepResult: true });
+    } catch (err) {
+      if (err.code === 'DEVICE_EXISTS_IN_ANOTHER_PANEL') {
+        setMoveConflict({ fields, existing: err.body.existingDevice });
+      } else if (fieldErrorText(err)) {
+        setFieldErrors({ [err.body.field]: fieldErrorText(err) });
+      } else {
+        setError(`Kaydedilemedi: ${errorText(err)}`);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function skip() {
+    setResult(null);
+    setMoveConflict(null);
+    const next = nextPendingKey(rows, selectedKey);
+    if (next) selectPhoto(next);
+    else setSelectedKey(null);
   }
 
   function removeRow(key) {
@@ -140,13 +253,59 @@ export function WorkspacePage() {
 
   return (
     <IxContent>
-      <IxContentHeader slot="header" headerSubtitle={`Sipariş ${orderNo}`} headerTitle={`Pano ${panelNo}`} />
+      <IxContentHeader
+        slot="header"
+        hasBackButton
+        onBackButtonClick={() => navigate(orderPath(orderNo))}
+        headerSubtitle={[`Sipariş ${orderNo}`, panel?.order.customer].filter(Boolean).join(' · ')}
+        headerTitle={`Pano ${panelNo}`}
+      >
+        {/* No sign-in yet: the name is typed once, kept in this browser and sent as reviewedBy. */}
+        <IxInput
+          className={`reviewer-input${reviewerMissing ? ' ix-invalid' : ''}`}
+          label="Kontrol eden"
+          placeholder="Ad Soyad"
+          value={reviewer}
+          invalidText="Onay için gerekli"
+          onValueChange={(e) => changeReviewer(e.detail)}
+        />
+      </IxContentHeader>
 
       {error && (
         <IxMessageBar type="danger" className="page-message" onClosedChange={() => setError(null)}>
           {error}
         </IxMessageBar>
       )}
+
+      {moveConflict && (
+        <IxMessageBar type="warning" className="page-message" persistent>
+          <div className="message-body">
+            {/* Worded without Turkish case suffixes on numbers ("Pano 6'ya", "Pano 9'a" vary by number). */}
+            <span>
+              Bu {fieldLabel(typeDefinition?.mergeKey)} başka bir panoda kayıtlı:{' '}
+              <strong>
+                {moveConflict.existing.orderNo !== orderNo && `Sipariş ${moveConflict.existing.orderNo} · `}
+                Pano {moveConflict.existing.panelNo}
+              </strong>
+              . Yanlış pano mu seçtiniz, yoksa cihaz taşındı mı?
+            </span>
+            <span className="message-actions">
+              <IxButton
+                variant="secondary"
+                loading={submitting}
+                onClick={() => approve(moveConflict.fields, { confirmMove: true })}
+              >
+                Bu panoya taşı (Pano {panelNo})
+              </IxButton>
+              <IxButton variant="tertiary" onClick={() => setMoveConflict(null)}>
+                Vazgeç
+              </IxButton>
+            </span>
+          </div>
+        </IxMessageBar>
+      )}
+
+      {result && <CommitResult result={result} onClose={() => setResult(null)} />}
 
       <div className="workspace">
         <section className="workspace-column">
@@ -166,7 +325,7 @@ export function WorkspacePage() {
           <IxUpload
             accept=".jpg,.jpeg,.png"
             multiple
-            disabled={deviceTypes.length === 0}
+            disabled={deviceTypes.length === 0 || loading}
             state={uploading ? 'LOADING' : 'SELECT_FILE'}
             selectFileText="Fotoğrafı buraya sürükle · JPG, JPEG veya PNG · birden fazla seçilebilir"
             loadingText="Yükleniyor…"
@@ -184,7 +343,9 @@ export function WorkspacePage() {
           />
 
           <IxTypography format="h5">Bu panoda yüklenenler ({uploadedCount})</IxTypography>
-          {rows.length > 0 ? (
+          {loading ? (
+            <IxSpinner size="sm" />
+          ) : rows.length > 0 ? (
             <PhotoList
               rows={rows}
               selectedKey={selectedKey}
@@ -205,10 +366,42 @@ export function WorkspacePage() {
               image={selected?.image}
               values={drafts[draftKey] ?? {}}
               onChange={changeField}
+              fieldErrors={fieldErrors}
+              submitting={submitting}
+              onSubmit={approve}
+              onSkip={skip}
             />
           )}
         </section>
       </div>
     </IxContent>
+  );
+}
+
+// What the approval did: values written to the device, and values that disagree with what the
+// device already had. Conflicts were not written; the operator decides what to do with them.
+function CommitResult({ result, onClose }) {
+  const { device, created, moved, filled, conflicts } = result;
+  const what = `${created ? 'Yeni cihaz kaydedildi' : moved ? 'Cihaz bu panoya taşındı' : 'Mevcut cihaza eklendi'}: ${device.mergeKey}`;
+  const filledText = filled.length ? ` · yazılan: ${filled.map((key) => fieldLabel(key)).join(', ')}` : ' · yeni değer yok';
+  return (
+    <IxMessageBar type={conflicts.length ? 'warning' : 'success'} className="page-message" onClosedChange={onClose}>
+      <div>
+        {what}
+        {filledText}
+      </div>
+      {conflicts.length > 0 && (
+        <div className="conflicts">
+          Kayıtlı değerle çelişen alanlar yazılmadı:
+          <ul>
+            {conflicts.map((c) => (
+              <li key={c.key}>
+                {fieldLabel(c.key)}: kayıtlı <code>{c.existing}</code>, girilen <code>{c.incoming}</code>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </IxMessageBar>
   );
 }

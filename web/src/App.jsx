@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { AppShell } from './components/AppShell.jsx';
+import { OrderPage } from './pages/OrderPage.jsx';
 import { OrdersPage } from './pages/OrdersPage.jsx';
 import { PendingPage } from './pages/PendingPage.jsx';
 import { ReportPage } from './pages/ReportPage.jsx';
@@ -14,6 +15,7 @@ export function App() {
         <Route element={<AppShell />}>
           <Route index element={<Navigate to="/orders" replace />} />
           <Route path="orders" element={<OrdersPage />} />
+          <Route path="orders/:orderNo" element={<OrderPage />} />
           <Route path="orders/:orderNo/panels/:panelNo" element={<WorkspacePage />} />
           <Route path="orders/:orderNo/report" element={<ReportPage />} />
           <Route path="pending" element={<PendingPage />} />

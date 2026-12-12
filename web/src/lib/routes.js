@@ -1,7 +1,12 @@
-export function panelPath({ orderNo, panelNo }) {
-  return `/orders/${encodeURIComponent(orderNo)}/panels/${encodeURIComponent(panelNo)}`;
+export function orderPath(orderNo) {
+  return `/orders/${encodeURIComponent(orderNo)}`;
+}
+
+export function panelPath({ orderNo, panelNo, imageId }) {
+  const path = `${orderPath(orderNo)}/panels/${encodeURIComponent(panelNo)}`;
+  return imageId ? `${path}?image=${encodeURIComponent(imageId)}` : path;
 }
 
 export function reportPath(orderNo) {
-  return `/orders/${encodeURIComponent(orderNo)}/report`;
+  return `${orderPath(orderNo)}/report`;
 }

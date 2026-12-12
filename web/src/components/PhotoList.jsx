@@ -56,7 +56,7 @@ const STATUS_PILLS = {
   reviewed: { variant: 'success', text: 'onaylandı' },
 };
 
-function StatusPill({ status }) {
+export function StatusPill({ status }) {
   const pill = STATUS_PILLS[status] ?? STATUS_PILLS.uploaded;
   return <IxPill variant={pill.variant}>{pill.text}</IxPill>;
 }

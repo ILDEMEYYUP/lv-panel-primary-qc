@@ -1,4 +1,5 @@
 import { IxButton, IxFieldLabel, IxInput, IxTypography } from '@siemens/ix-react';
+import { useRef } from 'react';
 import { deviceTypeLabel, fieldExample, fieldLabel } from '../lib/labels.js';
 import { scoreExplanation, scoreLevel } from '../lib/score.js';
 import { ScoreBadge } from './ScoreBadge.jsx';
@@ -6,11 +7,28 @@ import { ScoreBadge } from './ScoreBadge.jsx';
 // The form always follows the selected device type's definition from the API. With a photo
 // selected, its extracted values and scores fill the form; without one, values are typed by hand.
 // Every field stays editable whatever its score; the score only picks the colour and the
-// explanation line under the value.
-export function FieldsPanel({ deviceType, image, values, onChange }) {
+// explanation line under the value. A field the server rejected shows the server's reason instead.
+export function FieldsPanel({ deviceType, image, values, onChange, fieldErrors, submitting, onSubmit, onSkip }) {
   const extracted = new Map(image?.fields.map((f) => [f.key, f]));
   // Scores exist only once the photo has been read; until then one note replaces a per-field line.
   const scored = !!image?.fields.some((f) => f.confidence != null);
+  const reviewed = image?.status === 'reviewed';
+  const canSubmit = !!image && !reviewed && !submitting;
+
+  // Shown value: the operator's edit, else the approved value, else the extracted one.
+  const shownValue = (key) => values[key] ?? extracted.get(key)?.reviewedValue ?? extracted.get(key)?.value ?? '';
+
+  // Submit reads the inputs themselves, not React state. ix-input change events are rendered at
+  // default priority while a click or Enter is handled at once, so fast typing (or a barcode scanner
+  // that types and presses Enter) would otherwise send values without the last keystrokes.
+  const inputs = useRef({});
+  const submit = () => {
+    if (!canSubmit) return;
+    onSubmit(
+      Object.fromEntries(deviceType.fields.map(({ key }) => [key, inputs.current[key]?.value ?? shownValue(key)])),
+    );
+  };
+  const lastIndex = deviceType.fields.length - 1;
 
   return (
     <>
@@ -21,19 +39,22 @@ export function FieldsPanel({ deviceType, image, values, onChange }) {
         </IxTypography>
       </div>
 
-      {!scored && (
-        <IxTypography format="body-sm" textColor="secondary">
-          {image
-            ? 'Bu fotoğraf için otomatik okuma yok — değerleri elle gir.'
-            : 'Fotoğraf seçilmedi — fotoğraf yükle veya değerleri elle gir.'}
-        </IxTypography>
-      )}
+      <IxTypography format="body-sm" textColor={reviewed ? 'success' : 'secondary'}>
+        {reviewed
+          ? 'Bu fotoğraf onaylandı; değerler cihaz kaydına yazıldı.'
+          : !image
+            ? 'Fotoğraf seçilmedi — değerler bir fotoğrafa bağlı kaydedilir; önce fotoğraf yükle veya seç.'
+            : !scored
+              ? 'Bu fotoğraf için otomatik okuma yok — değerleri elle gir.'
+              : null}
+      </IxTypography>
 
       <div className="card fields">
-        {deviceType.fields.map((definition) => {
+        {deviceType.fields.map((definition, index) => {
           const field = extracted.get(definition.key) ?? { ...definition, value: null, confidence: null };
-          const level = scoreLevel(field.confidence);
-          const explanation = scored ? scoreExplanation(field) : null;
+          const serverError = fieldErrors?.[definition.key];
+          const level = serverError ? 'danger' : scored ? scoreLevel(field.confidence) : 'none';
+          const explanation = serverError ?? (scored ? scoreExplanation(field) : null);
           const inputId = `field-${definition.key}`;
           const required = definition.key === deviceType.mergeKey;
           const example = fieldExample(deviceType.key, definition.key);
@@ -44,15 +65,18 @@ export function FieldsPanel({ deviceType, image, values, onChange }) {
               </IxFieldLabel>
               <div className="field-row">
                 <IxInput
+                  ref={(el) => (inputs.current[definition.key] = el)}
                   id={inputId}
-                  className={`field-input${scored && INPUT_STATE[level] ? ` ${INPUT_STATE[level]}` : ''}`}
+                  className={`field-input${INPUT_STATE[level] ? ` ${INPUT_STATE[level]}` : ''}`}
                   required={required}
-                  value={values[definition.key] ?? field.value ?? ''}
+                  value={shownValue(definition.key)}
                   placeholder={example && `ör. ${example}`}
                   helperText={level === 'none' ? (explanation ?? undefined) : undefined}
                   warningText={level === 'warning' ? explanation : undefined}
                   invalidText={level === 'danger' ? explanation : undefined}
                   onValueChange={(e) => onChange(definition.key, e.detail)}
+                  // Enter on the last field submits: the operator's hands stay on the keyboard.
+                  onKeyDown={index === lastIndex ? (e) => e.key === 'Enter' && submit() : undefined}
                 />
                 {scored && <ScoreBadge confidence={field.confidence} />}
               </div>
@@ -70,17 +94,17 @@ export function FieldsPanel({ deviceType, image, values, onChange }) {
           .join(' · ')}
       </IxTypography>
 
-      <div className="actions">
-        <IxButton className="actions-primary" disabled>
-          Onayla ve kaydet
-        </IxButton>
-        <IxButton variant="secondary" disabled>
-          Atla
-        </IxButton>
-      </div>
-      <IxTypography format="body-sm" textColor="secondary">
-        Onay servisi henüz hazır değil; girilen değerler şimdilik kaydedilmez.
-      </IxTypography>
+      {deviceType.mergeKey && (
+        <div className="actions">
+          <IxButton className="actions-primary" disabled={!canSubmit} loading={submitting} onClick={submit}>
+            Onayla ve kaydet
+          </IxButton>
+          {/* Skipping never calls the server: the image stays in the pending queue. */}
+          <IxButton variant="secondary" disabled={!image || reviewed || submitting} onClick={onSkip}>
+            Atla
+          </IxButton>
+        </div>
+      )}
     </>
   );
 }

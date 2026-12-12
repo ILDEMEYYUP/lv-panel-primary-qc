@@ -2,6 +2,8 @@ import { IxApplication, IxApplicationHeader, IxMenu, IxMenuItem } from '@siemens
 import { iconHourglass, iconList, iconReportText, iconUpload } from '@siemens/ix-icons/icons';
 import { useEffect, useState } from 'react';
 import { Outlet, useLocation, useMatch, useNavigate } from 'react-router';
+import { getPendingCount } from '../api/images.js';
+import { onPendingChanged } from '../lib/pending.js';
 import { panelPath, reportPath } from '../lib/routes.js';
 import { loadLastPanel, saveLastPanel } from '../lib/storage.js';
 
@@ -10,6 +12,7 @@ export function AppShell() {
   const { pathname } = useLocation();
   const workspaceMatch = useMatch('/orders/:orderNo/panels/:panelNo');
   const reportMatch = useMatch('/orders/:orderNo/report');
+  const orderMatch = useMatch('/orders/:orderNo');
 
   // The workspace menu item reopens the last panel the operator worked on.
   const [lastPanel, setLastPanel] = useState(loadLastPanel);
@@ -22,7 +25,19 @@ export function AppShell() {
     saveLastPanel(panel);
   }, [orderNo, panelNo]);
 
-  const reportOrderNo = reportMatch?.params.orderNo ?? lastPanel?.orderNo;
+  const reportOrderNo = reportMatch?.params.orderNo ?? orderMatch?.params.orderNo ?? lastPanel?.orderNo;
+
+  // Pending badge: re-read on every navigation and whenever a screen reports a change.
+  // A failed read just hides the badge; it must not block navigation.
+  const [pendingCount, setPendingCount] = useState(0);
+  useEffect(() => {
+    const refresh = () =>
+      getPendingCount()
+        .then(({ count }) => setPendingCount(count))
+        .catch(() => setPendingCount(0));
+    refresh();
+    return onPendingChanged(refresh);
+  }, [pathname]);
 
   return (
     <IxApplication>
@@ -31,7 +46,7 @@ export function AppShell() {
         <IxMenuItem
           icon={iconList}
           label="Siparişler"
-          active={pathname === '/orders'}
+          active={pathname === '/orders' || !!orderMatch}
           onClick={() => navigate('/orders')}
         />
         <IxMenuItem
@@ -44,6 +59,7 @@ export function AppShell() {
         <IxMenuItem
           icon={iconHourglass}
           label="Onay bekleyenler"
+          notifications={pendingCount || undefined}
           active={pathname === '/pending'}
           onClick={() => navigate('/pending')}
         />

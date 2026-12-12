@@ -18,7 +18,16 @@ function write(key, value) {
 }
 
 const LAST_PANEL_KEY = 'lvqc.lastPanel';
-const PANEL_IMAGES_KEY = 'lvqc.panelImages';
+const REVIEWER_KEY = 'lvqc.reviewer';
+
+// There is no sign-in yet: the operator types their name once and it is sent as reviewedBy.
+export function loadReviewer() {
+  return read(REVIEWER_KEY, '');
+}
+
+export function saveReviewer(name) {
+  write(REVIEWER_KEY, name);
+}
 
 export function loadLastPanel() {
   return read(LAST_PANEL_KEY, null);
@@ -26,24 +35,4 @@ export function loadLastPanel() {
 
 export function saveLastPanel(panel) {
   write(LAST_PANEL_KEY, panel);
-}
-
-// There is no "list photos of a panel" endpoint yet, so the ids of photos uploaded from this
-// browser are remembered per panel and re-fetched with GET /api/images/:id.
-export function loadPanelImageIds(orderNo, panelNo) {
-  return read(PANEL_IMAGES_KEY, {})[`${orderNo}/${panelNo}`] ?? [];
-}
-
-export function addPanelImageId(orderNo, panelNo, id) {
-  const all = read(PANEL_IMAGES_KEY, {});
-  const key = `${orderNo}/${panelNo}`;
-  all[key] = [id, ...(all[key] ?? []).filter((x) => x !== id)];
-  write(PANEL_IMAGES_KEY, all);
-}
-
-export function removePanelImageId(orderNo, panelNo, id) {
-  const all = read(PANEL_IMAGES_KEY, {});
-  const key = `${orderNo}/${panelNo}`;
-  all[key] = (all[key] ?? []).filter((x) => x !== id);
-  write(PANEL_IMAGES_KEY, all);
 }

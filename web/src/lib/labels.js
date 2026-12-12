@@ -53,7 +53,8 @@ export function fieldExample(deviceType, key) {
   return FIELD_EXAMPLES[deviceType]?.[key];
 }
 
-// Upload rejections, phrased as what went wrong and what to do about it.
+// API errors in Turkish. Upload rejections are phrased as what went wrong and what to do about it;
+// anything unmapped falls back to the server's message.
 const UPLOAD_ERRORS = {
   IMAGE_RESOLUTION_TOO_LOW: 'Çözünürlük düşük — etikete yaklaşarak yeniden çek',
   IMAGE_TOO_DARK: 'Karanlık — daha aydınlık bir yerde veya flaşla yeniden çek',
@@ -64,9 +65,29 @@ const UPLOAD_ERRORS = {
   FILE_TOO_LARGE: 'Dosya çok büyük',
   UNSUPPORTED_FORMAT: 'Desteklenmeyen format — yalnızca JPG, JPEG veya PNG',
   NETWORK_ERROR: 'Sunucuya ulaşılamadı',
+  REVIEWER_REQUIRED: 'Kontrol eden adı gerekli',
+  IMAGE_ALREADY_REVIEWED: 'Bu fotoğraf zaten onaylanmış',
+  DEVICE_TYPE_MISMATCH: 'Fotoğraf başka bir cihaz türüyle yüklenmiş',
+  IMAGE_HAS_NO_PANEL: 'Panosuz yüklenen fotoğraf cihaza kaydedilemez',
+  NOT_A_DEVICE: 'Pano etiketi bir cihaz değil; cihaz olarak kaydedilemez',
 };
 
-export function uploadErrorText(err) {
+// Messages shown under the field the server rejected.
+const MERGE_KEY_FORMATS = {
+  idNo: 'Biçim hatalı — "OE/" ve 12 rakam olmalı (ör. OE/260603600069)',
+  serialNumber: 'Biçim hatalı — boşluksuz 4–50 harf veya rakam; arada / - . olabilir',
+};
+
+export function fieldErrorText(err) {
+  const field = err.body?.field;
+  if (!field) return null;
+  if (err.code === 'MERGE_KEY_REQUIRED') return `${fieldLabel(field)} gerekli — cihaz bu numarayla kaydedilir`;
+  if (err.code === 'INVALID_MERGE_KEY') return MERGE_KEY_FORMATS[field] ?? 'Biçim hatalı';
+  if (err.code === 'FIELD_TOO_LONG') return 'Değer çok uzun';
+  return err.message;
+}
+
+export function errorText(err) {
   return UPLOAD_ERRORS[err.code] ?? err.message;
 }
 
