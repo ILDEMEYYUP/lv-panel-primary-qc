@@ -111,3 +111,34 @@ Saha fotoğraflarında parlaklık 112–162, netlik 83–1095 aralığında öl�
 Görseller diske WebP olarak kaydedilir (`src/services/imageConverter.js`): EXIF yönü uygulanır, uzun kenar
 2560 px'e küçültülür, metadata (GPS dahil) silinir, kalite 80. Saha fotoğraflarında JPEG'e göre ~%39 yer kazancı
 sağlar (kalite 90'da kazanç yok). OCR orijinal görsel üzerinde çalışmalı; WebP yalnızca saklama/görüntüleme içindir.
+
+## Web
+
+React + Vite + Siemens iX (`@siemens/ix-react`, community tema, dark). Ekran tasarımları ve kurallar:
+`web/docs/ui-spec.md`.
+
+```bash
+cd web
+npm install
+npm run dev            # http://localhost:5173 — /api istekleri localhost:3000'e yönlenir
+npm run build          # dist/
+```
+
+API farklı bir adresteyse: `API_URL=http://host:port npm run dev`.
+
+| Ekran | Yol | Durum |
+|---|---|---|
+| Siparişler | `/orders` | Sipariş/pano no ile çalışma alanını açar. Sipariş listesi API'si yok. |
+| Pano çalışma alanı | `/orders/:orderNo/panels/:panelNo` | Cihaz türü seçimi, çoklu yükleme, okunan alanların düzenlenmesi çalışıyor. |
+| Onay bekleyenler | `/pending` | API yok, boş durum gösterir. |
+| Rapor | `/orders/:orderNo/report` | API yok, boş durum gösterir. |
+
+Çalışma alanıyla ilgili notlar:
+
+- Kalite kontrolünden geçemeyen fotoğraf (`422`) listede uyarıyla kalır, sebebi Türkçe yazılır ve
+  "Yeniden çek" ile aynı satırda tekrar yüklenebilir.
+- Bir panonun fotoğraflarını listeleyen API olmadığından, bu tarayıcıdan yüklenen görsel id'leri
+  `localStorage`'da pano bazında tutulur ve `GET /api/images/:id` ile tekrar okunur.
+- OCR bağlı olmadığından alanlar boş ve skorsuz gelir. Skor gelince renkler ≥80 / 50–79 / <50
+  eşikleriyle uygulanır.
+- "Onayla ve kaydet" ve "Atla" butonları onay API'si eklenene kadar pasif.

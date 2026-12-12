@@ -1,0 +1,62 @@
+import { IxApplication, IxApplicationHeader, IxMenu, IxMenuItem } from '@siemens/ix-react';
+import { iconHourglass, iconList, iconReportText, iconUpload } from '@siemens/ix-icons/icons';
+import { useEffect, useState } from 'react';
+import { Outlet, useLocation, useMatch, useNavigate } from 'react-router';
+import { panelPath, reportPath } from '../lib/routes.js';
+import { loadLastPanel, saveLastPanel } from '../lib/storage.js';
+
+export function AppShell() {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const workspaceMatch = useMatch('/orders/:orderNo/panels/:panelNo');
+  const reportMatch = useMatch('/orders/:orderNo/report');
+
+  // The workspace menu item reopens the last panel the operator worked on.
+  const [lastPanel, setLastPanel] = useState(loadLastPanel);
+  const orderNo = workspaceMatch?.params.orderNo;
+  const panelNo = workspaceMatch?.params.panelNo;
+  useEffect(() => {
+    if (!orderNo || !panelNo) return;
+    const panel = { orderNo, panelNo };
+    setLastPanel(panel);
+    saveLastPanel(panel);
+  }, [orderNo, panelNo]);
+
+  const reportOrderNo = reportMatch?.params.orderNo ?? lastPanel?.orderNo;
+
+  return (
+    <IxApplication>
+      <IxApplicationHeader slot="application-header" name="Pano Kalite Kontrol" />
+      <IxMenu slot="menu">
+        <IxMenuItem
+          icon={iconList}
+          label="Siparişler"
+          active={pathname === '/orders'}
+          onClick={() => navigate('/orders')}
+        />
+        <IxMenuItem
+          icon={iconUpload}
+          label="Çalışma alanı"
+          active={!!workspaceMatch}
+          disabled={!lastPanel}
+          onClick={() => lastPanel && navigate(panelPath(lastPanel))}
+        />
+        <IxMenuItem
+          icon={iconHourglass}
+          label="Onay bekleyenler"
+          active={pathname === '/pending'}
+          onClick={() => navigate('/pending')}
+        />
+        <IxMenuItem
+          icon={iconReportText}
+          label="Raporlar"
+          active={!!reportMatch}
+          disabled={!reportOrderNo}
+          onClick={() => reportOrderNo && navigate(reportPath(reportOrderNo))}
+        />
+      </IxMenu>
+      <Outlet />
+    </IxApplication>
+  );
+}
+
