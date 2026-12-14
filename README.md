@@ -130,7 +130,7 @@ Sipariş ve pano yalnızca açıkça oluşturulur: `POST /api/orders`, `POST /ap
 ### Onay ve cihaz kaydı (`POST /api/devices/commit`)
 
 ```json
-{ "imageId": "…", "deviceType": "circuit_breaker", "reviewedBy": "E. İldem", "confirmMove": false,
+{ "imageId": "…", "deviceType": "circuit_breaker", "confirmMove": false,
   "resolveConflicts": { "ratedCurrent": "incoming" },
   "fields": { "yellowLabel": "-QA1 -LBB01", "tag": "QA1", "designation": "LBB01", "idNo": "OE/260603600069",
               "ratedCurrent": "5000A", "productCode": "3WA1350-5FE61-1AA4", "productOptions": "Z B40 D80 F40 R30" } }
@@ -158,8 +158,9 @@ tekrar gönderilmesidir ("Yeniyi yaz"). Bu yalnızca görselin bağlı olduğu c
 "Atla" için uç yoktur: arayüz sonraki fotoğrafa geçer, görsel kuyrukta kalır. Aynı cihaz için eşzamanlı iki onay
 `UPDLOCK, HOLDLOCK` ile sıraya girer ve tek kayıt oluşur.
 
-**Kimlik doğrulama bu sürümde yok.** Operatör adı çalışma alanındaki "Kontrol eden" alanına elle girilir,
-tarayıcıda saklanır ve `reviewedBy` olarak gönderilir; boşsa onay yapılmaz.
+**Kimlik doğrulama bu sürümde yok.** Serbest metin isim izlenebilirlik sağlamadığı için arayüzde "Kontrol eden"
+alanı yoktur ve `reviewedBy` gönderilmez; sunucu `null` saklar. Alan isteğe bağlı olarak kabul edilir (metin, en çok
+100 karakter; değilse `400 INVALID_REVIEWER`): oturum eklendiğinde kullanıcı buradan yazılacak.
 
 Adresleme: doğal anahtarı olan kaynak numarasıyla (sipariş, sipariş içindeki pano), olmayan id ile
 (görsel, cihaz). Liste uçlarındaki sayımlar tek sorguda alınır; testler sorgu sayısını doğrular.

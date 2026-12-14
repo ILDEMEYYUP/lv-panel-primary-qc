@@ -75,7 +75,6 @@ const UPLOAD_ERRORS = {
   FILE_TOO_LARGE: 'Dosya çok büyük',
   UNSUPPORTED_FORMAT: 'Desteklenmeyen format — yalnızca JPG, JPEG veya PNG',
   NETWORK_ERROR: 'Sunucuya ulaşılamadı',
-  REVIEWER_REQUIRED: 'Kontrol eden adı gerekli',
   IMAGE_ALREADY_REVIEWED: 'Bu fotoğraf zaten onaylanmış',
   DEVICE_TYPE_MISMATCH: 'Fotoğraf başka bir cihaz türüyle yüklenmiş',
   IMAGE_HAS_NO_PANEL: 'Panosuz yüklenen fotoğraf cihaza kaydedilemez',

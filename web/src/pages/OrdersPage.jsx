@@ -18,7 +18,6 @@ import { createOrder, listOrders } from '../api/orders.js';
 import { ProgressPill } from '../components/ProgressPill.jsx';
 import { errorText, fieldErrorText, orderNoError } from '../lib/labels.js';
 import { orderPath, panelPath } from '../lib/routes.js';
-import { loadReviewer } from '../lib/storage.js';
 
 const SEARCH_DEBOUNCE_MS = 250;
 
@@ -133,7 +132,7 @@ export function OrdersPage() {
 // A new order with its report header. Its panels are added on the order page afterwards.
 // The same rules are checked here first and again by the server; a server rejection names the field.
 function NewOrderForm({ onCreated, onCancel }) {
-  const [values, setValues] = useState({ orderNo: '', customer: '', cubicleType: '', controlledBy: loadReviewer() });
+  const [values, setValues] = useState({ orderNo: '', customer: '', cubicleType: '', controlledBy: '' });
   const [fieldErrors, setFieldErrors] = useState({});
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);

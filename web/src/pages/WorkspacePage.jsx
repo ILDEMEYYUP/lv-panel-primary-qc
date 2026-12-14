@@ -3,7 +3,6 @@ import {
   IxContent,
   IxContentHeader,
   IxEmptyState,
-  IxInput,
   IxMessageBar,
   IxSelect,
   IxSelectItem,
@@ -31,7 +30,6 @@ import {
 } from '../lib/labels.js';
 import { notifyPendingChanged } from '../lib/pending.js';
 import { orderPath, panelPath } from '../lib/routes.js';
-import { loadReviewer, saveReviewer } from '../lib/storage.js';
 
 const DEFAULT_DEVICE_TYPE = 'circuit_breaker';
 
@@ -55,8 +53,6 @@ export function WorkspacePage() {
   const [selectedKey, setSelectedKey] = useState(null);
   const [drafts, setDrafts] = useState({});
   const [error, setError] = useState(null);
-  const [reviewer, setReviewer] = useState(loadReviewer);
-  const [reviewerMissing, setReviewerMissing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   // Outcome of the last approval: saved values and conflicts, or a device found in another panel.
@@ -252,21 +248,10 @@ export function WorkspacePage() {
     );
   }
 
-  function changeReviewer(name) {
-    setReviewer(name);
-    saveReviewer(name);
-    if (name.trim()) setReviewerMissing(false);
-  }
-
   // Approve: one request; a 409 is answered by the operator and the same request is sent again
   // with confirmMove. Conflicting values are not an error: the rest was saved, the operator sees what was not.
   // deviceId adds the photo to that device of this panel instead of finding it by the ID No.
   async function approve(fields, { confirmMove = false, deviceId } = {}) {
-    if (!reviewer.trim()) {
-      setReviewerMissing(true);
-      setError('Onaylamadan önce "Kontrol eden" alanına adını yaz.');
-      return;
-    }
     const row = selected;
     setSubmitting(true);
     setError(null);
@@ -279,7 +264,6 @@ export function WorkspacePage() {
         deviceType: row.image.deviceType,
         fields,
         deviceId,
-        reviewedBy: reviewer.trim(),
         confirmMove,
       });
       const image = await getImage(row.image.id);
@@ -325,7 +309,6 @@ export function WorkspacePage() {
     try {
       const outcome = await commitDevice({
         ...result.request,
-        reviewedBy: reviewer.trim(),
         resolveConflicts: { [key]: 'incoming' },
       });
       setResult((current) => ({
@@ -388,17 +371,7 @@ export function WorkspacePage() {
         onBackButtonClick={() => navigate(orderPath(orderNo))}
         headerSubtitle={[`Sipariş ${orderNo}`, panel?.order.customer].filter(Boolean).join(' · ')}
         headerTitle={`Pano ${panelNo}`}
-      >
-        {/* No sign-in yet: the name is typed once, kept in this browser and sent as reviewedBy. */}
-        <IxInput
-          className={`reviewer-input${reviewerMissing ? ' ix-invalid' : ''}`}
-          label="Kontrol eden"
-          placeholder="Ad Soyad"
-          value={reviewer}
-          invalidText="Onay için gerekli"
-          onValueChange={(e) => changeReviewer(e.detail)}
-        />
-      </IxContentHeader>
+      />
 
       {error && (
         <IxMessageBar type="danger" className="page-message" onClosedChange={() => setError(null)}>

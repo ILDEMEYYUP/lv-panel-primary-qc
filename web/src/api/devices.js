@@ -6,10 +6,11 @@ import { request } from './client.js';
 // writes the new value instead (also for an image that has already been approved).
 // deviceId adds the image to that device of the same panel instead of finding it by the merge key:
 // for a photo that does not show the ID No.
-export function commitDevice({ imageId, deviceType, fields, deviceId, reviewedBy, confirmMove = false, resolveConflicts }) {
+// There is no sign-in in this version, so no reviewer is sent; the server stores none.
+export function commitDevice({ imageId, deviceType, fields, deviceId, confirmMove = false, resolveConflicts }) {
   return request('/api/devices/commit', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ imageId, deviceType, fields, deviceId, reviewedBy, confirmMove, resolveConflicts }),
+    body: JSON.stringify({ imageId, deviceType, fields, deviceId, confirmMove, resolveConflicts }),
   });
 }

@@ -242,9 +242,10 @@ describe('POST /api/devices/commit — merge key and validation', () => {
     assert.equal(body.device.mergeKey, 'OE/260000000999');
   });
 
-  it('rejects unknown fields, a missing reviewer, a type mismatch and non-devices', async () => {
+  it('rejects unknown fields, an invalid reviewer, a type mismatch and non-devices', async () => {
     await expect400({ idNo: 'OE/260000000998', mlfb: 'x' }, 'UNKNOWN_FIELD', 'mlfb');
-    await expect400({ idNo: 'OE/260000000998' }, 'REVIEWER_REQUIRED', undefined, { reviewedBy: ' ' });
+    await expect400({ idNo: 'OE/260000000998' }, 'INVALID_REVIEWER', undefined, { reviewedBy: 'x'.repeat(101) });
+    await expect400({ idNo: 'OE/260000000998' }, 'INVALID_REVIEWER', undefined, { reviewedBy: 42 });
 
     const ct = await upload({ deviceType: 'current_transformer' });
     const mismatch = await commit({ imageId: ct.id, deviceType: 'circuit_breaker', fields: { idNo: 'OE/260000000998' } });
@@ -253,6 +254,18 @@ describe('POST /api/devices/commit — merge key and validation', () => {
     const label = await upload({ deviceType: 'panel_label' });
     const notDevice = await commit({ imageId: label.id, deviceType: 'panel_label', fields: { orderNo: '7024000001' } });
     assert.equal(notDevice.body.error.code, 'NOT_A_DEVICE');
+  });
+
+  it('records the review without a reviewer name: there is no sign-in yet', async () => {
+    const image = await upload();
+    const res = await fetch(`${baseUrl}/devices/commit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ imageId: image.id, deviceType: 'circuit_breaker', fields: { idNo: 'OE/260000000997' } }),
+    });
+    assert.equal(res.status, 200);
+    const rows = await dataSource.query('SELECT DISTINCT reviewedBy FROM image_fields WHERE imageId = @0', [image.id]);
+    assert.deepEqual(rows, [{ reviewedBy: null }]);
   });
 
   it('keeps devices of different types apart even with the same number', async () => {

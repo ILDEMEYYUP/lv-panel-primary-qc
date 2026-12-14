@@ -48,7 +48,7 @@ export async function commitDevice(body) {
     const { filled, overwritten, conflicts } = await mergeValues(manager, device, values, imageId, overwrite);
     if (overwritten.length > 0) {
       console.info(
-        `[devices] overwrote ${overwritten.map((o) => `${o.key} ${o.previous} → ${o.value}`).join(', ')} on device ${device.id} (${device.mergeKey}), by ${reviewedBy}`,
+        `[devices] overwrote ${overwritten.map((o) => `${o.key} ${o.previous} → ${o.value}`).join(', ')} on device ${device.id} (${device.mergeKey})${reviewedBy ? `, by ${reviewedBy}` : ''}`,
       );
     }
     await recordReview(manager, image, values, reviewedBy);
@@ -111,7 +111,7 @@ async function findOrCreateDevice(manager, { deviceType, mergeKey, panelId, conf
 
   // Taşıma operatörün açık kararıdır; denetim tablosu olmadığından en azından loglanır.
   console.info(
-    `[devices] moved device ${device.id} (${deviceType} ${mergeKey}) from panel ${device.panelId} to panel ${panelId}, by ${reviewedBy}`,
+    `[devices] moved device ${device.id} (${deviceType} ${mergeKey}) from panel ${device.panelId} to panel ${panelId}${reviewedBy ? `, by ${reviewedBy}` : ''}`,
   );
   await devices.update(device.id, { panelId });
   return { device: { ...device, panelId }, created: false, moved: true };
@@ -195,9 +195,14 @@ function parseRequest(body) {
     throw new HttpError(400, 'NOT_A_DEVICE', `${deviceType} is not a device and cannot be committed.`);
   }
 
-  const reviewer = typeof reviewedBy === 'string' ? reviewedBy.trim() : '';
-  if (!reviewer || reviewer.length > MAX_REVIEWER_LENGTH) {
-    throw new HttpError(400, 'REVIEWER_REQUIRED', `reviewedBy is required (max ${MAX_REVIEWER_LENGTH} characters).`);
+  // Kimlik doğrulama bu sürümde yok; serbest metin isim izlenebilirlik sağlamadığı için arayüz göndermez.
+  // Gelirse saklanır (ileride oturumdaki kullanıcı buraya yazılacak), gelmezse null.
+  if (reviewedBy != null && typeof reviewedBy !== 'string') {
+    throw new HttpError(400, 'INVALID_REVIEWER', 'reviewedBy must be a string.');
+  }
+  const reviewer = reviewedBy?.trim() || null;
+  if (reviewer && reviewer.length > MAX_REVIEWER_LENGTH) {
+    throw new HttpError(400, 'INVALID_REVIEWER', `reviewedBy must be at most ${MAX_REVIEWER_LENGTH} characters.`);
   }
   if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) {
     throw new HttpError(400, 'INVALID_FIELDS', 'fields must be an object.');

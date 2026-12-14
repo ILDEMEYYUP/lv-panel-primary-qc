@@ -18,17 +18,6 @@ function write(key, value) {
 }
 
 const LAST_PANEL_KEY = 'lvqc.lastPanel';
-const REVIEWER_KEY = 'lvqc.reviewer';
-
-// There is no sign-in yet: the operator types their name once and it is sent as reviewedBy.
-export function loadReviewer() {
-  return read(REVIEWER_KEY, '');
-}
-
-export function saveReviewer(name) {
-  write(REVIEWER_KEY, name);
-}
-
 export function loadLastPanel() {
   return read(LAST_PANEL_KEY, null);
 }
