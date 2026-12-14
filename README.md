@@ -6,9 +6,17 @@
 - `web/` — frontend
 - `reference/` — referans dokümanlar ve örnek dosyalar
 
+## Kapsam (bu sürüm)
+
+- **Görselden otomatik okuma yalnızca kesici (`circuit_breaker`) ve pano etiketi (`panel_label`) için yapılır.**
+  Akım trafosu, gerilim trafosu ve röle/sayaç alan tanımlarını korur; değerleri operatör elle girer.
+- Okuma bir görsel dil modeliyle (Gemini) yapılır. **OCR (Tesseract vb.) bu sürümde yok:** saha fotoğrafları
+  1200×1600, etiketler küçük ve bazen dönük; OCR kırpma ve döndürme ön işlemesi gerektirir, kapsam dışıdır.
+- Okunan her değer operatör onayından geçer; düşük skorlu değer kendiliğinden kaydedilmez.
+
 ## Server
 
-Node.js (>= 22.9) + Express 5 + MSSQL (TypeORM, code first). OCR henüz bağlı değil.
+Node.js (>= 22.9) + Express 5 + MSSQL (TypeORM, code first). Alan okuma: Gemini REST API (bkz. "Görselden alan okuma").
 
 ```bash
 # Proje kökünde .env (MSSQL_SA_PASSWORD) ve server/.env oluşturun — bkz. "Ortam değişkenleri"
@@ -48,7 +56,14 @@ npm test               # MSSQL gerekir; geçici lv_panel_qc_test veritabanı kul
 | `QUALITY_MIN_SHORT_SIDE_PX` | `600` | |
 | `QUALITY_MIN_BRIGHTNESS` / `QUALITY_MAX_BRIGHTNESS` | `50` / `230` | |
 | `QUALITY_MIN_SHARPNESS` | `25` | |
+| `QUALITY_LOW_BRIGHTNESS` / `QUALITY_HIGH_BRIGHTNESS` | `70` / `210` | Kabul edilen ama skordan puan düşüren parlaklık sınırları |
+| `QUALITY_LOW_SHARPNESS` | `50` | Kabul edilen ama skordan puan düşüren netlik sınırı |
 | `WEBP_QUALITY` / `WEBP_MAX_SIDE_PX` | `80` / `2560` | |
+| `GEMINI_API_KEY` | — | Yoksa okuma yapılmaz; yükleme yine başarılıdır, alanlar elle girilir |
+| `GEMINI_MODEL` | — | Ör. Gemini'nin görsel destekleyen bir modeli; yoksa okuma yapılmaz |
+| `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Testler sahte sunucuya yönlendirir |
+| `GEMINI_TIMEOUT_MS` | `30000` | |
+| `GEMINI_MAX_SIDE_PX` | `2048` | Modele giden görselin uzun kenarı (saha fotoğrafları küçültülmez) |
 
 Varsayılanlar `server/src/config.js` içindedir; `.env`'e yalnızca değiştirmek istediklerinizi yazın.
 
@@ -63,7 +78,7 @@ Varsayılanlar `server/src/config.js` içindedir; `.env`'e yalnızca değiştirm
 | `devices` | Onaylanmış cihazlar; aynı cihazın fotoğrafları `mergeKey` (ID No / seri no) ile tek kayıtta birleşir; tür + `mergeKey` benzersiz |
 | `device_fields` | Cihazın onaylanmış alan değerleri ve her değerin geldiği görsel (cihaz + key benzersiz) |
 | `images` | Yüklenen görseller: sipariş/pano/cihaz, yüz, dosya, orijinal dosya bilgisi ve yolu, sha256, kalite metrikleri |
-| `image_fields` | Görselden okunan alanlar (key / value / confidence / score / not) ve operatör onayı (durum, düzeltilen değer, kim, ne zaman) |
+| `image_fields` | Görselden okunan alanlar (key / value / confidence / score / not) ve operatör onayı (durum, düzeltilen değer, kim, ne zaman). `confidence` modelin ham 0–1 değeridir, API'den dönmez |
 
 Şema değişikliği akışı (EF Core'daki `Add-Migration` / `Update-Database` karşılığı):
 
@@ -139,6 +154,45 @@ curl -F "image=@kesici.jpg" -F deviceType=circuit_breaker -F orderNo=7024068125 
   http://localhost:3000/api/images
 ```
 
+Cevap görselin kaydıdır, ek olarak okumanın sonucu: `extraction: { status }` — `extracted`, `not_supported`
+(bu tür okunmuyor) ya da `failed` (+ `error: { code, message }`). Her alan `value`, `score` (0–100) ve `note` taşır.
+Pano etiketi görsellerinde `labelMismatches` etiketten okunan sipariş/pano no ile seçili olanın farkını verir
+(`[{ key, read, selected }]`; diğer türlerde boş dizi).
+
+### Görselden alan okuma (`src/extraction/`)
+
+Yükleme isteğinin içinde, kayıt yazıldıktan sonra senkron çalışır. **Okuma yüklemeyi hiçbir zaman başarısız
+yapmaz:** model hata verir, zaman aşımına uğrar ya da anahtar tanımlı değilse görsel `uploaded` kalır, cevaptaki
+`extraction.error` sebebi söyler (`VISION_NOT_CONFIGURED`, `VISION_TIMEOUT`, `VISION_REQUEST_FAILED`,
+`VISION_INVALID_RESPONSE`) ve operatör değerleri elle girer. Başarılıysa alanlar yazılır, durum `extracted` olur.
+
+| Dosya | Görev |
+|---|---|
+| `preprocess.js` | Orijinal dosya (WebP değil): EXIF yönü + istek için küçültme. Başka işlem yok. |
+| `vision.js` | Modelle konuşan tek dosya. Gemini REST (SDK yok), `temperature: 0`, her değeri nullable cevap şeması. |
+| `prompt.js` | İstemi ve şemayı `deviceTypes.js` alan tanımlarından üretir. Türetilen alanlar (`derivedFrom`) istenmez. |
+| `parsers.js` | Yazım normalizasyonu (boşluk, büyük harf, `Z=`) ve `parseYellowLabel()`: `-QA1 -LBB01` → tag `QA1`, designation `LBB01`. |
+| `score.js` | Skor ve not. |
+| `extract.js` | Akış: hazırla → oku → normalize et → türet → skorla. |
+
+Kesicide modelden `yellowLabel`, `idNo`, `ratedCurrent`, `productCode`, `productOptions` istenir; `tag` ve
+`designation` sarı etiketten türetilir. Pano etiketinde tüm alanlar istenir.
+
+**Skor** (0–100'e sıkıştırılır):
+
+| Sinyal | Puan |
+|---|---|
+| Değer alanın desenine uyuyor (`deviceTypes.js` → `pattern`) | +60 |
+| Modelin kendi güveni > 0.8 | +25 |
+| Değer veritabanında kayıtlı bir değerle aynı (kesicide panonun kesicileri — PL veya önceki onaylar; pano etiketinde kayıtlı sipariş/pano ve panonun LOT / pano sıra / tipik bilgisi) | +15 |
+| Fotoğraf kabul edildi ama parlaklık/netlik sınırda (`QUALITY_LOW_*`) | −15 |
+
+Okunamayan değer 0 alır. `note` en önemli sebebi tek satırda söyler (ör. "Format beklenen desene uymuyor: OE/ + 12
+rakam"). Arayüz yalnızca `score` ve `note`'u görür.
+
+**Pano etiketi çelişkisi:** etiketten okunan sipariş/pano no seçili panodan farklıysa sessizce düzeltilmez; iki değer
+de döner, arayüz operatöre hangisinin doğru olduğunu sorar.
+
 ### Görsel kalite kontrolü
 
 Yüklenen görsel diske yazılmadan önce kontrol edilir; uygun değilse `422` ile reddedilir.
@@ -197,11 +251,21 @@ API farklı bir adresteyse: `API_URL=http://host:port npm run dev`.
   "Yeniden çek" ile aynı satırda tekrar yüklenebilir.
 - Sağdaki form seçili cihaz türünün alanlarını gösterir (`GET /api/device-types`); fotoğraf seçilince tür
   fotoğrafınkine geçer. Fotoğraf olmadan da değerler elle girilebilir. Birleştirme anahtarı zorunlu işaretlidir.
-- OCR bağlı olmadığından alanlar boş ve skorsuz gelir. Skor gelince renkler ≥80 / 50–79 / <50
-  eşikleriyle uygulanır.
+- Kesici ve pano etiketi fotoğrafları yüklenirken okunur; alanlar sunucunun skoruyla gelir, renkler ≥80 / 50–79 / <50
+  eşikleriyle uygulanır, şüpheli alanın altında sunucunun notu yazar. Okunamayan fotoğraf için uyarı çıkar, değerler
+  elle girilir. Diğer türler okunmaz.
+- Pano etiketinden okunan sipariş/pano no seçili panodan farklıysa uyarı çıkar: "Etiketteki panoyu aç" veya
+  "Seçili pano doğru".
 - "Onayla ve kaydet" değerleri cihaz kaydına yazar; çelişen alanlar yazılmaz, mesajda listelenir. Başka panoda kayıtlı
   cihaz için uyarı ve "Bu panoya taşı" butonu çıkar. Onaydan sonra sıradaki bekleyen fotoğrafa geçilir.
   "Atla" sunucuya gitmez, sonraki fotoğrafa geçer. Son alanda Enter onaylar.
 - Gönderilen değerler input'ların o anki içeriğinden okunur (barkod okuyucu gibi hızlı girişte son karakterler
   kaybolmasın diye).
 - Menüdeki onay bekleyen sayısı her sayfa geçişinde ve yüklemeden sonra yeniden okunur.
+
+## Yol haritası
+
+- **İkinci okuyucu (OCR).** Skor çok sinyalli tasarlandı (`src/extraction/score.js`): bir OCR motoru eklendiğinde
+  "iki okuma aynı" yeni bir sinyal olur ve "OCR farklı okudu: 5000A / 500OA" gibi notlar üretilebilir. Bunun için
+  etiket bölgesini kırpma ve döndürme ön işlemesi gerekir.
+- Akım trafosu, gerilim trafosu ve röle/sayaç için okuma.

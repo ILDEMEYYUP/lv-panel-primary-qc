@@ -1,6 +1,7 @@
 import { dataSource } from '../db/dataSource.js';
 import { In } from 'typeorm';
-import { Image, PENDING_STATUSES } from '../db/entities/Image.js';
+import { IMAGE_STATUS, Image, PENDING_STATUSES } from '../db/entities/Image.js';
+import { ImageField } from '../db/entities/ImageField.js';
 import { Order } from '../db/entities/Order.js';
 import { Panel } from '../db/entities/Panel.js';
 import { DEVICE_TYPES } from '../devices/deviceTypes.js';
@@ -17,9 +18,20 @@ export async function create({ orderNo, panelNo, fields, ...image }) {
       ...image,
       orderId: order?.id ?? null,
       panelId: panel?.id ?? null,
-      fields: fields.map(({ key, value, confidence }) => ({ key, value, confidence })),
+      fields: fields.map(({ key, value, confidence, score, note }) => ({ key, value, confidence, score, note })),
     });
     return image.id;
+  });
+  return findById(id);
+}
+
+// Görselden okunan değerler yüklemede açılan alan satırlarına yazılır ve görsel onay beklemeye geçer.
+export async function saveExtraction(id, fields) {
+  await dataSource.transaction(async (manager) => {
+    for (const { key, value, confidence, score, note } of fields) {
+      await manager.update(ImageField, { imageId: id, key }, { value, confidence, score, note });
+    }
+    await manager.update(Image, id, { status: IMAGE_STATUS.EXTRACTED });
   });
   return findById(id);
 }
@@ -112,14 +124,28 @@ function toRecord(image) {
       brightness: image.brightness,
       sharpness: image.sharpness,
     },
+    // confidence modelin ham öz değerlendirmesidir, dışarı verilmez; arayüz yalnızca score ve note görür.
     fields: definitions.map(({ key, label }) => ({
       key,
       label,
       value: stored.get(key)?.value ?? null,
-      confidence: stored.get(key)?.confidence ?? null,
+      score: stored.get(key)?.score ?? null,
+      note: stored.get(key)?.note ?? null,
       reviewStatus: stored.get(key)?.reviewStatus ?? 'pending',
       reviewedValue: stored.get(key)?.reviewedValue ?? null,
     })),
+    labelMismatches: labelMismatches(image, stored),
     createdAt: image.createdAt.toISOString(),
   };
+}
+
+// Pano etiketinden okunan sipariş/pano no, görselin yüklendiği panoyla çelişebilir. Sessizce
+// düzeltilmez: iki değer de döner, hangisinin doğru olduğuna operatör karar verir.
+const LABEL_KEYS = { orderNo: (image) => image.order?.orderNo, panelNo: (image) => image.panel?.panelNo };
+
+function labelMismatches(image, stored) {
+  if (image.deviceType !== 'panel_label') return [];
+  return Object.entries(LABEL_KEYS)
+    .map(([key, selectedOf]) => ({ key, read: stored.get(key)?.value ?? null, selected: selectedOf(image) ?? null }))
+    .filter(({ read, selected }) => read != null && selected != null && read !== selected);
 }

@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import http from 'node:http';
 import sharp from 'sharp';
 import { makeImage } from './fixtures.js';
 
@@ -14,6 +15,20 @@ process.env.UPLOAD_DIR = uploadDir;
 process.env.MAX_UPLOAD_MB = '5';
 process.env.QUALITY_MAX_INPUT_PIXELS = '2000000';
 process.env.DB_NAME = 'lv_panel_qc_test';
+
+// Görsel model sahte bir HTTP sunucusudur. Varsayılan cevap 503: okuma başarısız olur, görsel
+// "uploaded" kalır; okumayı sınayan testler cevabı kendisi belirler.
+const failingModel = (req, res) => res.writeHead(503).end();
+let modelCalls = 0;
+let respondModel = failingModel;
+const modelStub = http.createServer((req, res) => {
+  modelCalls++;
+  req.resume().on('end', () => respondModel(req, res));
+});
+await new Promise((resolve) => modelStub.listen(0, resolve));
+process.env.GEMINI_BASE_URL = `http://localhost:${modelStub.address().port}/v1beta`;
+process.env.GEMINI_API_KEY = 'test-key';
+process.env.GEMINI_MODEL = 'test-model';
 const { createApp } = await import('../src/app.js');
 const { dataSource } = await import('../src/db/dataSource.js');
 const { dropDatabase, ensureDatabase } = await import('../src/db/admin.js');
@@ -38,6 +53,7 @@ before(async () => {
 
 after(async () => {
   server?.close();
+  modelStub.close();
   if (dataSource.isInitialized) await dataSource.destroy();
   await dropDatabase(process.env.DB_NAME);
   await fs.rm(uploadDir, { recursive: true, force: true });
@@ -158,7 +174,10 @@ describe('Database record', () => {
     const created = await (await upload({ bytes: await makeImage.goodJpeg(), deviceType: 'current_transformer', orderNo: '7024000001', panelNo: '3' })).json();
     const res = await fetch(`${baseUrl}/images/${created.id}`);
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), created);
+    // extraction yalnızca yükleme cevabındadır: o anki okumanın sonucu, kaydın parçası değil.
+    const { extraction, ...record } = created;
+    assert.deepEqual(extraction, { status: 'not_supported' });
+    assert.deepEqual(await res.json(), record);
   });
 
   it('does not duplicate the same order and panel', async () => {
@@ -264,5 +283,133 @@ describe('GET /api/device-types', () => {
     for (const type of body.filter((t) => t.mergeKey)) {
       assert.ok(type.fields.some((f) => f.key === type.mergeKey), type.key);
     }
+  });
+});
+
+describe('Field extraction', () => {
+  const answer = (fields) => (req, res) =>
+    res
+      .writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(fields) }] } }] }));
+  const read = (value, confidence = 0.95) => ({ value, confidence });
+  const breakerAnswer = {
+    yellowLabel: read('-QA1\n-LBB01'),
+    idNo: read('OE/260603600069'),
+    ratedCurrent: read('5000 A', 0.6),
+    productCode: read(null, 0),
+    productOptions: read('Z= D8O F40'),
+  };
+  const fieldOf = (body, key) => body.fields.find((f) => f.key === key);
+
+  after(() => {
+    respondModel = failingModel;
+  });
+
+  it('reads a breaker photo, derives tag and designation and scores every field', async () => {
+    respondModel = answer(breakerAnswer);
+    const res = await upload({ bytes: await makeImage.goodJpeg() });
+    assert.equal(res.status, 201);
+    const body = await res.json();
+
+    assert.equal(body.status, 'extracted');
+    assert.deepEqual(body.extraction, { status: 'extracted' });
+    assert.deepEqual(
+      body.fields.map(({ key, value, score }) => [key, value, score]),
+      [
+        ['yellowLabel', '-QA1 -LBB01', 85],
+        ['tag', 'QA1', 85],
+        ['designation', 'LBB01', 85],
+        ['idNo', 'OE/260603600069', 85],
+        ['ratedCurrent', '5000A', 60],
+        ['productCode', null, 0],
+        ['productOptions', 'Z D8O F40', 25],
+      ],
+    );
+    assert.equal(fieldOf(body, 'productOptions').note, 'Format beklenen desene uymuyor: Z ve boşlukla ayrılmış kodlar (ör. Z D80 F40)');
+    assert.equal(fieldOf(body, 'productCode').note, 'Fotoğrafta okunamadı — değeri elle gir');
+  });
+
+  it('keeps the model confidence on the server only', async () => {
+    respondModel = answer(breakerAnswer);
+    const body = await (await upload({ bytes: await makeImage.goodJpeg() })).json();
+    assert.ok(body.fields.every((f) => !('confidence' in f)));
+    const again = await (await fetch(`${baseUrl}/images/${body.id}`)).json();
+    assert.ok(again.fields.every((f) => !('confidence' in f)));
+
+    const [row] = await dataSource.query(
+      "SELECT confidence, score FROM image_fields WHERE imageId = @0 AND [key] = 'ratedCurrent'",
+      [body.id],
+    );
+    assert.deepEqual(row, { confidence: 0.6, score: 60 });
+  });
+
+  it('keeps the upload when the model fails and says why', async () => {
+    respondModel = failingModel;
+    const res = await upload({ bytes: await makeImage.goodJpeg() });
+    assert.equal(res.status, 201);
+    const body = await res.json();
+    assert.equal(body.status, 'uploaded');
+    assert.equal(body.extraction.status, 'failed');
+    assert.equal(body.extraction.error.code, 'VISION_REQUEST_FAILED');
+    assert.ok(body.fields.every((f) => f.value === null && f.score === null));
+  });
+
+  it('does not call the model for device types without extraction', async () => {
+    respondModel = answer({});
+    const before = modelCalls;
+    const body = await (await upload({ bytes: await makeImage.goodJpeg(), deviceType: 'current_transformer' })).json();
+    assert.equal(modelCalls, before);
+    assert.equal(body.status, 'uploaded');
+    assert.deepEqual(body.extraction, { status: 'not_supported' });
+  });
+
+  describe('against the recorded order', () => {
+    let panel11Breaker;
+
+    before(async () => {
+      const { default: demoOrder } = await import('../src/db/seeds/demo.js');
+      const { seedOrder } = await import('../src/db/seeds/seedOrder.js');
+      await dataSource.transaction((manager) => seedOrder(manager, demoOrder));
+      panel11Breaker = demoOrder.panels.find((p) => p.panelNo === '11').devices[0];
+    });
+
+    it('adds the catalogue signal for values recorded for the panel', async () => {
+      respondModel = answer({ ...breakerAnswer, idNo: read(panel11Breaker.fields.idNo), productCode: read('3WA1350-5FE61-1AA4') });
+      const body = await (await upload({ bytes: await makeImage.goodJpeg(), orderNo: '7024000001', panelNo: '11' })).json();
+      assert.equal(fieldOf(body, 'idNo').score, 100);
+      assert.equal(fieldOf(body, 'designation').score, 100);
+      assert.equal(fieldOf(body, 'productCode').score, 100);
+      // Panel 11's breaker is QA1 / LBB01 in the PL, but its yellow label was never recorded.
+      assert.equal(fieldOf(body, 'yellowLabel').score, 85);
+    });
+
+    it('returns both values when the panel label disagrees with the selected panel', async () => {
+      respondModel = answer({
+        orderNo: read('7024000001'),
+        panelNo: read('10'),
+        lot: read(null, 0),
+        panoSira: read('002010'),
+        typical: read('FCB1'),
+      });
+      const body = await (
+        await upload({ bytes: await makeImage.goodJpeg(), deviceType: 'panel_label', orderNo: '7024000001', panelNo: '11' })
+      ).json();
+      assert.equal(body.status, 'extracted');
+      assert.equal(body.panelNo, '11');
+      assert.deepEqual(body.labelMismatches, [{ key: 'panelNo', read: '10', selected: '11' }]);
+      // Panel 10 exists in the order: the read number is a known one.
+      assert.equal(fieldOf(body, 'panelNo').score, 100);
+
+      const again = await (await fetch(`${baseUrl}/images/${body.id}`)).json();
+      assert.deepEqual(again.labelMismatches, body.labelMismatches);
+    });
+
+    it('reports no mismatch when the label matches', async () => {
+      respondModel = answer({ orderNo: read('7024000001'), panelNo: read('11'), lot: read(null, 0), panoSira: read(null, 0), typical: read(null, 0) });
+      const body = await (
+        await upload({ bytes: await makeImage.goodJpeg(), deviceType: 'panel_label', orderNo: '7024000001', panelNo: '11' })
+      ).json();
+      assert.deepEqual(body.labelMismatches, []);
+    });
   });
 });

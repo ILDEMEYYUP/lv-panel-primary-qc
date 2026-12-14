@@ -9,7 +9,7 @@ export async function saveImageFile(id, buffer, ext) {
   return fileName;
 }
 
-// Orijinal dosya hiç dönüştürülmeden, byte'ı byte'ına saklanır (OCR girdisi).
+// Orijinal dosya hiç dönüştürülmeden, byte'ı byte'ına saklanır (görsel okumanın girdisi).
 // Dönen yol upload klasörüne görelidir; veritabanında bu tutulur.
 const ORIGINALS_DIR = 'originals';
 

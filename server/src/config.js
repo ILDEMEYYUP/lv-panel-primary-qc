@@ -18,6 +18,21 @@ export const config = {
     minBrightness: num(process.env.QUALITY_MIN_BRIGHTNESS, 50),
     maxBrightness: num(process.env.QUALITY_MAX_BRIGHTNESS, 230),
     minSharpness: num(process.env.QUALITY_MIN_SHARPNESS, 25),
+    // Kabul edilen ama okuma güvenilirliğini düşüren aralık: bu sınırların dışındaki fotoğrafın
+    // okunan alanları skordan puan kaybeder (extraction/score.js).
+    lowBrightness: num(process.env.QUALITY_LOW_BRIGHTNESS, 70),
+    highBrightness: num(process.env.QUALITY_HIGH_BRIGHTNESS, 210),
+    lowSharpness: num(process.env.QUALITY_LOW_SHARPNESS, 50),
+  },
+
+  // Görselden alan okuma (Gemini REST API). Anahtar ya da model yoksa okuma yapılmaz,
+  // yükleme yine başarılı olur ve alanlar elle girilir.
+  gemini: {
+    apiKey: process.env.GEMINI_API_KEY || null,
+    model: process.env.GEMINI_MODEL || null,
+    baseUrl: process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta',
+    timeoutMs: num(process.env.GEMINI_TIMEOUT_MS, 30_000),
+    maxSidePx: num(process.env.GEMINI_MAX_SIDE_PX, 2048),
   },
 
   db: {

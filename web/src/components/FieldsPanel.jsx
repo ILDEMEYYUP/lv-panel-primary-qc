@@ -11,7 +11,7 @@ import { ScoreBadge } from './ScoreBadge.jsx';
 export function FieldsPanel({ deviceType, image, values, onChange, fieldErrors, submitting, onSubmit, onSkip }) {
   const extracted = new Map(image?.fields.map((f) => [f.key, f]));
   // Scores exist only once the photo has been read; until then one note replaces a per-field line.
-  const scored = !!image?.fields.some((f) => f.confidence != null);
+  const scored = !!image?.fields.some((f) => f.score != null);
   const reviewed = image?.status === 'reviewed';
   const canSubmit = !!image && !reviewed && !submitting;
 
@@ -45,15 +45,17 @@ export function FieldsPanel({ deviceType, image, values, onChange, fieldErrors, 
           : !image
             ? 'Fotoğraf seçilmedi — değerler bir fotoğrafa bağlı kaydedilir; önce fotoğraf yükle veya seç.'
             : !scored
-              ? 'Bu fotoğraf için otomatik okuma yok — değerleri elle gir.'
+              ? deviceType.extract
+                ? 'Bu fotoğraf otomatik okunamadı — değerleri elle gir.'
+                : 'Bu cihaz türü otomatik okunmuyor — değerleri elle gir.'
               : null}
       </IxTypography>
 
       <div className="card fields">
         {deviceType.fields.map((definition, index) => {
-          const field = extracted.get(definition.key) ?? { ...definition, value: null, confidence: null };
+          const field = extracted.get(definition.key) ?? { ...definition, value: null, score: null, note: null };
           const serverError = fieldErrors?.[definition.key];
-          const level = serverError ? 'danger' : scored ? scoreLevel(field.confidence) : 'none';
+          const level = serverError ? 'danger' : scored ? scoreLevel(field.score) : 'none';
           const explanation = serverError ?? (scored ? scoreExplanation(field) : null);
           const inputId = `field-${definition.key}`;
           const required = definition.key === deviceType.mergeKey;
@@ -78,7 +80,7 @@ export function FieldsPanel({ deviceType, image, values, onChange, fieldErrors, 
                   // Enter on the last field submits: the operator's hands stay on the keyboard.
                   onKeyDown={index === lastIndex ? (e) => e.key === 'Enter' && submit() : undefined}
                 />
-                {scored && <ScoreBadge confidence={field.confidence} />}
+                {scored && <ScoreBadge score={field.score} />}
               </div>
             </div>
           );

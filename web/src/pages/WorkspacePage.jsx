@@ -17,9 +17,16 @@ import { getDeviceTypes, getImage, uploadImage } from '../api/images.js';
 import { getPanel, listPanelImages } from '../api/orders.js';
 import { FieldsPanel } from '../components/FieldsPanel.jsx';
 import { PhotoList } from '../components/PhotoList.jsx';
-import { deviceTypeLabel, errorText, fieldErrorText, fieldLabel, isQualityRejection } from '../lib/labels.js';
+import {
+  deviceTypeLabel,
+  errorText,
+  extractionErrorText,
+  fieldErrorText,
+  fieldLabel,
+  isQualityRejection,
+} from '../lib/labels.js';
 import { notifyPendingChanged } from '../lib/pending.js';
-import { orderPath } from '../lib/routes.js';
+import { orderPath, panelPath } from '../lib/routes.js';
 import { loadReviewer, saveReviewer } from '../lib/storage.js';
 
 const DEFAULT_DEVICE_TYPE = 'circuit_breaker';
@@ -47,6 +54,10 @@ export function WorkspacePage() {
   // Outcome of the last approval: saved values and conflicts, or a device found in another panel.
   const [result, setResult] = useState(null);
   const [moveConflict, setMoveConflict] = useState(null);
+  // Photos stored but not read automatically: the operator types their values.
+  const [unread, setUnread] = useState([]);
+  // Panel label photos whose read order/panel number the operator has confirmed as wrong.
+  const [dismissedMismatches, setDismissedMismatches] = useState(new Set());
 
   const retakeInput = useRef(null);
   const retakeKey = useRef(null);
@@ -100,6 +111,8 @@ export function WorkspacePage() {
   const uploadedCount = rows?.filter((row) => row.status === 'uploaded').length ?? 0;
   const selected = rows?.find((row) => row.key === selectedKey && row.status === 'uploaded');
   const typeDefinition = deviceTypes.find((type) => type.key === deviceType);
+  const mismatches =
+    selected && !dismissedMismatches.has(selected.image.id) ? (selected.image.labelMismatches ?? []) : [];
   // Values typed without a photo are kept per device type, so switching types does not mix them.
   const draftKey = selected ? selected.key : `manual:${deviceType}`;
 
@@ -144,6 +157,9 @@ export function WorkspacePage() {
         updateRow(key, { status: 'uploaded', image });
         selectUploaded(key);
         notifyPendingChanged();
+        if (image.extraction?.status === 'failed') {
+          setUnread((current) => [...current, `${file.name}: ${extractionErrorText(image.extraction.error)}`]);
+        }
       } catch (err) {
         updateRow(key, { status: 'failed', error: errorText(err), retake: isQualityRejection(err) });
       }
@@ -307,6 +323,28 @@ export function WorkspacePage() {
 
       {result && <CommitResult result={result} onClose={() => setResult(null)} />}
 
+      {unread.length > 0 && (
+        <IxMessageBar type="warning" className="page-message" onClosedChange={() => setUnread([])}>
+          <div>Otomatik okuma yapılamadı; fotoğraf kaydedildi, değerleri elle gir.</div>
+          <ul className="conflicts">
+            {unread.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        </IxMessageBar>
+      )}
+
+      {mismatches.length > 0 && (
+        <LabelMismatch
+          mismatches={mismatches}
+          onOpenRead={() => {
+            const read = Object.fromEntries(mismatches.map((m) => [m.key, m.read]));
+            navigate(panelPath({ orderNo: read.orderNo ?? orderNo, panelNo: read.panelNo ?? panelNo }));
+          }}
+          onKeepSelected={() => setDismissedMismatches((current) => new Set(current).add(selected.image.id))}
+        />
+      )}
+
       <div className="workspace">
         <section className="workspace-column">
           <IxTypography format="h4">Fotoğraf yükle</IxTypography>
@@ -375,6 +413,35 @@ export function WorkspacePage() {
         </section>
       </div>
     </IxContent>
+  );
+}
+
+// The order/panel number read from a panel label differs from the panel the photo was uploaded to.
+// Never corrected silently: the operator says which one is right.
+function LabelMismatch({ mismatches, onOpenRead, onKeepSelected }) {
+  return (
+    <IxMessageBar type="warning" className="page-message" persistent>
+      <div className="message-body">
+        <span>
+          Etiketten okunan değer seçili panoyla uyuşmuyor:{' '}
+          {mismatches.map((m, i) => (
+            <span key={m.key}>
+              {i > 0 && ', '}
+              {fieldLabel(m.key)} etikette <code>{m.read}</code>, seçili <code>{m.selected}</code>
+            </span>
+          ))}
+          . Hangisi doğru? Fotoğraf seçili panoya kaydedildi; etiket doğruysa fotoğrafı o panoya yükle.
+        </span>
+        <span className="message-actions">
+          <IxButton variant="secondary" onClick={onOpenRead}>
+            Etiketteki panoyu aç
+          </IxButton>
+          <IxButton variant="tertiary" onClick={onKeepSelected}>
+            Seçili pano doğru
+          </IxButton>
+        </span>
+      </div>
+    </IxMessageBar>
   );
 }
 

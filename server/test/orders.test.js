@@ -8,6 +8,8 @@ import { makeImage } from './fixtures.js';
 // Diğer test dosyalarıyla paralel çalışabilmesi için ayrı bir veritabanı kullanılır.
 const uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lv-qc-orders-'));
 process.env.UPLOAD_DIR = uploadDir;
+// Görsel okuma bu testlerin konusu değil: anahtar yoksa model çağrılmaz, görsel "uploaded" kalır.
+process.env.GEMINI_API_KEY = '';
 process.env.DB_NAME = 'lv_panel_qc_orders_test';
 const { createApp } = await import('../src/app.js');
 const { dataSource } = await import('../src/db/dataSource.js');

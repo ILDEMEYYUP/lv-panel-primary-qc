@@ -3,15 +3,15 @@ import { scoreLevel } from '../lib/score.js';
 
 const VARIANTS = { success: 'success', warning: 'warning', danger: 'danger', none: 'neutral' };
 
-export function ScoreBadge({ confidence }) {
-  const level = scoreLevel(confidence);
+export function ScoreBadge({ score }) {
+  const level = scoreLevel(score);
   return (
     <IxPill
       className="score-badge"
       variant={VARIANTS[level]}
-      tooltipText={level === 'none' ? 'Güven skoru yok' : `Güven skoru: ${Math.round(confidence)}`}
+      tooltipText={level === 'none' ? 'Güven skoru yok' : `Güven skoru: ${score}`}
     >
-      {level === 'none' ? '—' : Math.round(confidence)}
+      {level === 'none' ? '—' : score}
     </IxPill>
   );
 }

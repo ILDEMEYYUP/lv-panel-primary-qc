@@ -4,39 +4,132 @@
 // tag / designation / yellowLabel cihaz kaydında kolon (DEVICE_COLUMNS), diğerleri device_fields satırıdır.
 // mergeKey: aynı cihaza ait fotoğrafları tek kayıtta birleştiren alan. Onayda boş olamaz ve
 // formatı (pattern) tutmalıdır; ID No büyük harfe çevrilir (oe/… → OE/…).
+//
+// Görselden okuma (extraction/): extract: true olan türler okunur, diğerleri elle girilir.
+// Alan tanımındaki pattern okunan değerin skorunu belirler (onayda yalnızca mergeKey'inki zorunludur),
+// hint skor notunda operatöre gösterilir (Türkçe), location modele değerin nerede olduğunu anlatır.
+// derivedFrom: modelden istenmez, okunan başka bir alandan türetilir (extraction/parsers.js).
 export const DEVICE_COLUMNS = ['tag', 'designation', 'yellowLabel'];
 
 // ID No: "OE/" + 12 rakam (PL ve kesici etiketlerinde hep bu biçimde).
-const ID_NO = { pattern: '^OE/\\d{12}$', format: 'OE/ followed by 12 digits, e.g. OE/260603600069', uppercase: true };
+const ID_NO = {
+  pattern: '^OE/\\d{12}$',
+  format: 'OE/ followed by 12 digits, e.g. OE/260603600069',
+  hint: 'OE/ + 12 rakam',
+  uppercase: true,
+};
 // Seri numaraları üreticiye göre değişir (26060894, 2026-010068, 26/174076): harf/rakam ile başlayıp
 // biten, arada / - . olabilen, boşluksuz 4–50 karakter.
 const SERIAL = {
   pattern: '^[A-Za-z0-9](?:[A-Za-z0-9/.-]{2,48})[A-Za-z0-9]$',
   format: '4–50 letters or digits, optionally separated by / - . (no spaces)',
+  hint: 'boşluksuz 4–50 harf veya rakam',
 };
 export const DEVICE_TYPES = {
   panel_label: {
     label: 'Panel Label (Order / Panel No)',
     mergeKey: null,
+    extract: true,
     fields: [
-      { key: 'orderNo', label: 'Order/Project Number' },
-      { key: 'panelNo', label: 'Panel Number (Single-Line Panel)' },
-      { key: 'lot', label: 'LOT' },
-      { key: 'panoSira', label: 'Panel Sequence (PANO SIRA)' },
-      { key: 'typical', label: 'Single-Line Typical (TEK H. TİPİK)' },
+      {
+        key: 'orderNo',
+        label: 'Order/Project Number',
+        pattern: '^7024\\d{6}$',
+        format: '10 digits starting with 7024, e.g. 7024068125',
+        hint: '7024 ile başlayan 10 rakam',
+        location: 'The number at the top left of the panel label, next to "SIVACON".',
+      },
+      {
+        key: 'panelNo',
+        label: 'Panel Number (Single-Line Panel)',
+        pattern: '^\\d{1,3}$',
+        format: '1–3 digits, e.g. 10',
+        hint: '1–3 rakam',
+        location: 'The value after "TEK H. PANO".',
+      },
+      {
+        key: 'lot',
+        label: 'LOT',
+        pattern: '^\\d{1,3}$',
+        format: '1–3 digits, e.g. 1',
+        hint: '1–3 rakam',
+        location: 'The value after "LOT".',
+      },
+      {
+        key: 'panoSira',
+        label: 'Panel Sequence (PANO SIRA)',
+        pattern: '^\\d{6}$',
+        format: '6 digits, e.g. 002010',
+        hint: '6 rakam (ör. 002010)',
+        location: 'The value after "PANO SIRA", including leading zeros.',
+      },
+      {
+        key: 'typical',
+        label: 'Single-Line Typical (TEK H. TİPİK)',
+        pattern: '^[A-Z]{2,4}\\d{1,2}[A-Z]?$',
+        format: 'letters followed by digits, e.g. FCB1',
+        hint: 'harf + rakam (ör. FCB1)',
+        location: 'The value after "TEK H. TIPIK".',
+      },
     ],
   },
   circuit_breaker: {
     label: 'Circuit Breaker',
     mergeKey: 'idNo',
+    extract: true,
     fields: [
-      { key: 'yellowLabel', label: 'Yellow Label Info' },
-      { key: 'tag', label: 'Tag (e.g. QA1)' },
-      { key: 'designation', label: 'Designation (e.g. MCB01)' },
-      { key: 'idNo', label: 'ID NO', ...ID_NO },
-      { key: 'ratedCurrent', label: 'In (Rated Current)' },
-      { key: 'productCode', label: '3WA Number' },
-      { key: 'productOptions', label: 'Options (Z=)' },
+      {
+        key: 'yellowLabel',
+        label: 'Yellow Label Info',
+        pattern: '^-[A-Z]{1,3}\\d{1,3} -[A-Z]{2,4}\\d{2,3}[A-Z]?$',
+        format: 'the two lines of the sticker, each starting with "-", separated by one space, e.g. -QA1 -LBB01',
+        hint: '-TAG -TANIM (ör. -QA1 -LBB01)',
+        location: 'The small yellow sticker on the front, usually two lines such as "-QA1" and "-LBB01".',
+      },
+      {
+        key: 'tag',
+        label: 'Tag (e.g. QA1)',
+        derivedFrom: 'yellowLabel',
+        pattern: '^[A-Z]{1,3}\\d{1,3}$',
+        hint: 'harf + rakam (ör. QA1)',
+      },
+      {
+        key: 'designation',
+        label: 'Designation (e.g. MCB01)',
+        derivedFrom: 'yellowLabel',
+        pattern: '^[A-Z]{2,4}\\d{2,3}[A-Z]?$',
+        hint: 'harf + rakam (ör. LBB01, FCB03A)',
+      },
+      {
+        key: 'idNo',
+        label: 'ID NO',
+        ...ID_NO,
+        location: 'Printed after "ID-No." on the white side label next to the QR code, and vertically at the right edge of the front.',
+      },
+      {
+        key: 'ratedCurrent',
+        label: 'In (Rated Current)',
+        pattern: '^\\d{2,4}A$',
+        format: 'digits followed by A, no space, e.g. 5000A',
+        hint: 'rakam + A (ör. 5000A)',
+        location: 'The rated current marked "In" on the rating plate at the top right of the front.',
+      },
+      {
+        key: 'productCode',
+        label: '3WA Number',
+        pattern: '^3(?:WA|VA)\\d{4}-\\d[A-Z]{2}\\d{2}-\\d[A-Z]{2}\\d$',
+        format: 'e.g. 3WA1350-5FE61-1AA4',
+        hint: '3WA1350-5FE61-1AA4 biçimi',
+        location: 'The large order number starting with 3WA (or 3VA) on the side label.',
+      },
+      {
+        key: 'productOptions',
+        label: 'Options (Z=)',
+        pattern: '^Z(?: [A-Z]\\d{2})+$',
+        format: '"Z" followed by the option codes separated by single spaces, e.g. Z D80 F40',
+        hint: 'Z ve boşlukla ayrılmış kodlar (ör. Z D80 F40)',
+        location: 'The line starting with "Z=" directly below the 3WA number on the side label.',
+      },
     ],
   },
   current_transformer: {
@@ -78,13 +171,14 @@ export function listDeviceTypes() {
   return Object.entries(DEVICE_TYPES).map(([key, def]) => ({ key, ...def }));
 }
 
-// OCR henüz bağlı değil: her alan boş ve güven skoru olmadan döner,
-// kullanıcı onayı/düzeltmesi için arayüze bu yapı gönderilir.
+// Yüklemede her alan boş açılır; okuma başarılı olursa değer, skor ve not sonradan yazılır.
 export function emptyFields(deviceType) {
   return DEVICE_TYPES[deviceType].fields.map(({ key, label }) => ({
     key,
     label,
     value: null,
     confidence: null,
+    score: null,
+    note: null,
   }));
 }

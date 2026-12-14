@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { IMAGE_STATUS } from '../db/entities/Image.js';
 import { emptyFields, isDeviceType, listDeviceTypes } from '../devices/deviceTypes.js';
 import { HttpError, isUuid } from '../errors.js';
+import { extractImage } from '../extraction/extract.js';
 import { singleImage } from '../middleware/upload.js';
 import * as imageRepository from '../repositories/imageRepository.js';
 import { convertToWebp } from '../services/imageConverter.js';
@@ -15,7 +16,9 @@ router.get('/device-types', (req, res) => {
   res.json(listDeviceTypes());
 });
 
-// multipart/form-data: image (dosya), deviceType (zorunlu), orderNo, panelNo (opsiyonel)
+// multipart/form-data: image (dosya), deviceType (zorunlu), orderNo, panelNo (opsiyonel).
+// Kayıttan sonra alanlar görselden okunur (extraction/). Okuma yüklemeyi asla başarısız yapmaz:
+// başarısızsa görsel "uploaded" kalır ve cevaptaki extraction sebebi söyler.
 router.post('/images', singleImage('image'), async (req, res) => {
   const { deviceType } = req.body;
   if (!isDeviceType(deviceType)) {
@@ -28,20 +31,21 @@ router.post('/images', singleImage('image'), async (req, res) => {
     throw new HttpError(400, 'ORDER_NO_REQUIRED', 'A panel number cannot be recorded without an order number.');
   }
 
-  // Karanlık, bulanık vb. görseller diske yazılmadan ve OCR'a gitmeden burada reddedilir.
+  // Karanlık, bulanık vb. görseller diske yazılmadan ve modele gitmeden burada reddedilir.
   const quality = await assertImageQuality(req.file.buffer);
 
-  // WebP yalnızca saklama/görüntüleme içindir; OCR originalPath'teki dönüştürülmemiş dosyayı okur.
+  // WebP yalnızca saklama/görüntüleme içindir; görsel okuma originalPath'teki dönüştürülmemiş dosyayı kullanır.
   const webp = await convertToWebp(req.file.buffer);
 
   const id = randomUUID();
   const written = [];
 
   let record;
+  let originalPath;
   try {
     const fileName = await saveImageFile(id, webp.buffer, webp.ext);
     written.push(fileName);
-    const originalPath = await saveOriginalFile(id, req.file.buffer, req.file.detected.ext);
+    originalPath = await saveOriginalFile(id, req.file.buffer, req.file.detected.ext);
     written.push(originalPath);
 
     record = await imageRepository.create({
@@ -69,8 +73,24 @@ router.post('/images', singleImage('image'), async (req, res) => {
     throw err;
   }
 
-  res.status(201).json(toImageResponse(record));
+  const extraction = await extractImage({ ...record, originalPath });
+  if (extraction.status === 'extracted') {
+    try {
+      record = await imageRepository.saveExtraction(id, extraction.fields);
+    } catch (err) {
+      console.error('[extraction] could not save the extracted fields', err);
+      extraction.status = 'failed';
+      extraction.error = { code: 'EXTRACTION_FAILED', message: 'The extracted fields could not be saved.' };
+    }
+  }
+
+  res.status(201).json({ ...toImageResponse(record), extraction: extractionSummary(extraction) });
 });
+
+// Cevapta yalnızca sonuç ve sebep döner; alanlar zaten kaydın içindedir.
+function extractionSummary({ status, error }) {
+  return error ? { status, error } : { status };
+}
 
 // /images/:id'den önce tanımlanmalı, yoksa "pending" görsel id'si sanılır.
 router.get('/images/pending', async (req, res) => {

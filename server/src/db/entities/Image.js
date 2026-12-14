@@ -41,7 +41,7 @@ export const Image = new EntitySchema({
     originalMimeType: { type: 'nvarchar', length: 50 },
     originalSize: { type: 'int' },
     // Orijinal dosyanın içerik özeti (aynı fotoğrafın tekrar yüklenmesini bulmak için) ve
-    // upload klasörüne göre yolu. OCR WebP değil orijinal üzerinde çalışır: saha fotoğrafları
+    // upload klasörüne göre yolu. Görsel okuma WebP değil orijinal üzerinde çalışır: saha fotoğrafları
     // zaten bir kez sıkıştırılmış, ikinci kayıplı sıkıştırma O/0 gibi ayrımları zorlaştırır.
     sha256: { type: 'char', length: 64, nullable: true },
     originalPath: { type: 'nvarchar', length: 500, nullable: true },

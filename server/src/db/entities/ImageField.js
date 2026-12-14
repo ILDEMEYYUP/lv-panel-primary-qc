@@ -10,8 +10,9 @@ export const ImageField = new EntitySchema({
     imageId: { type: 'uniqueidentifier' },
     key: { type: 'nvarchar', length: 50 },
     value: { type: 'nvarchar', length: 500, nullable: true },
+    // Modelin kendi 0–1 güveni: skorun sinyallerinden biri, yalnızca sunucuda kalır (API'den dönmez).
     confidence: { type: 'float', nullable: true },
-    // Arayüzde gösterilen 0-100 skor ve düşük skorun sebebi ("OCR farklı okudu: 5000A / 500OA")
+    // Arayüzde gösterilen 0-100 skor ve düşük skorun sebebi ("Format beklenen desene uymuyor: OE/ + 12 rakam")
     score: { type: 'int', nullable: true },
     note: { type: 'nvarchar', length: 300, nullable: true },
     // Operatör onayı: pending → approved / corrected / skipped

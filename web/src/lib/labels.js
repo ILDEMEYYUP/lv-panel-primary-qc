@@ -87,6 +87,18 @@ export function fieldErrorText(err) {
   return err.message;
 }
 
+// Why a photo could not be read automatically. The upload itself succeeded; values are typed by hand.
+const EXTRACTION_ERRORS = {
+  VISION_NOT_CONFIGURED: 'okuma servisi yapılandırılmamış',
+  VISION_TIMEOUT: 'okuma servisi zamanında yanıt vermedi',
+  VISION_REQUEST_FAILED: 'okuma servisine ulaşılamadı',
+  VISION_INVALID_RESPONSE: 'okuma servisinden geçersiz yanıt geldi',
+};
+
+export function extractionErrorText(error) {
+  return EXTRACTION_ERRORS[error?.code] ?? 'fotoğraf okunamadı';
+}
+
 export function errorText(err) {
   return UPLOAD_ERRORS[err.code] ?? err.message;
 }

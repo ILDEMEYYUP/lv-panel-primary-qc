@@ -4,7 +4,7 @@ import { config } from '../config.js';
 
 // - EXIF yönü uygulanır (telefon fotoğrafları yan/ters kaydedilmesin)
 // - Uzun kenar maxSidePx'e küçültülür, küçük görseller büyütülmez
-// Not: OCR her zaman orijinal buffer üzerinde çalıştırılmalı; WebP kayıplı
+// Not: görsel okuma her zaman orijinal dosya üzerinde çalışır; WebP kayıplı
 // sıkıştırma olduğu için yalnızca saklama/görüntüleme amaçlıdır.
 export async function convertToWebp(buffer) {
   const { data, info } = await sharp(buffer, { limitInputPixels: config.quality.maxInputPixels })
