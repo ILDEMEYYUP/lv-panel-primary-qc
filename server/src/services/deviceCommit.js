@@ -38,9 +38,12 @@ export async function commitDevice(body) {
       throw new HttpError(400, 'IMAGE_HAS_NO_PANEL', 'A device can only be recorded for an image uploaded to a panel.');
     }
 
-    const { device, created, moved } = deviceId
+    const found = deviceId
       ? await findChosenDevice(manager, { deviceId, deviceType, mergeKey, panelId: image.panelId })
       : await findOrCreateDevice(manager, { deviceType, mergeKey, panelId: image.panelId, confirmMove, reviewedBy });
+    const { device, created, moved } = found;
+    // A photo added to a chosen device carries that device's ID No from now on (recorded as corrected).
+    if (deviceId) values[DEVICE_TYPES[deviceType].mergeKey] = device.mergeKey;
     // Onaylanmış görsel başka bir cihaza yazılamaz (açılan/taşınan kayıt transaction ile geri alınır).
     if (resolving && device.id !== image.deviceId) {
       throw new HttpError(409, 'IMAGE_ALREADY_REVIEWED', 'This image has already been reviewed for another device.');
@@ -230,9 +233,13 @@ function parseRequest(body) {
 
   const keyField = known.get(definition.mergeKey);
   let mergeKey = values[keyField.key];
+  if (mergeKey && keyField.uppercase) mergeKey = mergeKey.toUpperCase();
+  const validKey = !keyField.pattern || new RegExp(keyField.pattern).test(mergeKey ?? '');
+  // The operator chose the device: an ID No that is not a valid one (a partial read such as "OE/260921")
+  // says nothing about which device this is; the chosen device's ID No is recorded instead.
+  if (deviceId && mergeKey && !validKey) mergeKey = null;
   if (mergeKey) {
-    if (keyField.uppercase) mergeKey = mergeKey.toUpperCase();
-    if (keyField.pattern && !new RegExp(keyField.pattern).test(mergeKey)) {
+    if (!validKey) {
       throw new HttpError(400, 'INVALID_MERGE_KEY', `${keyField.key} has an invalid format: expected ${keyField.format}.`, {
         field: keyField.key,
       });

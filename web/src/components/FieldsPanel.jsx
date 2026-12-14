@@ -142,7 +142,7 @@ export function FieldsPanel({
               <IxDropdownItem
                 key={device.id}
                 label={[device.mergeKey, device.yellowLabel].filter(Boolean).join(' · ')}
-                onClick={() => canSubmit && onAssign(device.id, collect())}
+                onClick={() => canSubmit && onAssign(device.id)}
               />
             ))}
           </IxDropdownButton>

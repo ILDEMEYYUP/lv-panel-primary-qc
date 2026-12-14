@@ -400,6 +400,34 @@ describe('POST /api/devices/commit with deviceId — adding a photo to an existi
     assert.deepEqual([image.status, image.deviceId], ['reviewed', device.id]);
   });
 
+  it('completes a device with a photo that shows only the yellow label, and takes it off the queue', async () => {
+    const ID_C = 'OE/260000000703';
+    const { body: created } = await commit({
+      imageId: (await upload()).id,
+      deviceType: 'circuit_breaker',
+      fields: { idNo: ID_C, ratedCurrent: '1000A', productCode: '3WA1110-3AE02-0AA0' },
+    });
+    assert.deepEqual(created.device.missingFields, ['yellowLabel']);
+
+    // The model read a partial ID No on the front: with a chosen device it is replaced, not rejected.
+    const front = await upload();
+    const { status, body } = await commit({
+      imageId: front.id,
+      deviceType: 'circuit_breaker',
+      deviceId: created.device.id,
+      fields: { yellowLabel: '-QA3 -LBB03', tag: 'QA3', designation: 'LBB03', idNo: 'OE/260921' },
+    });
+    assert.equal(status, 200);
+    assert.equal(body.device.yellowLabel, '-QA3 -LBB03');
+    assert.deepEqual([body.device.complete, body.device.missingFields], [true, []]);
+
+    const image = await (await fetch(`${baseUrl}/images/${front.id}`)).json();
+    assert.deepEqual([image.status, image.deviceId], ['reviewed', created.device.id]);
+    assert.equal(image.fields.find((f) => f.key === 'idNo').reviewedValue, ID_C);
+    const pending = await (await fetch(`${baseUrl}/images/pending`)).json();
+    assert.ok(!pending.some((p) => p.id === front.id));
+  });
+
   it('keeps the conflict resolution working for a chosen device', async () => {
     const request = {
       imageId: (await upload()).id,

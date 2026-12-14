@@ -165,6 +165,8 @@ export function WorkspacePage() {
 
   // The form's current values, read from its inputs (FieldsPanel); null while nothing can be approved.
   const collectFields = useRef(null);
+  // The one path for adding the selected photo to a chosen device: the dropdown next to the approve
+  // button and the link in the devices table both call it.
   const assignTo = (deviceId) => collectFields.current && approve(collectFields.current(), { deviceId });
 
   // A failed refresh keeps the last list; the approval itself already succeeded.
@@ -303,6 +305,8 @@ export function WorkspacePage() {
           request: { imageId: row.image.id, deviceType: row.image.deviceType, fields, deviceId },
           kept: [],
         });
+        // The conflict question is at the top of the page; bring it into view after it renders.
+        requestAnimationFrame(() => document.querySelector('.commit-result')?.scrollIntoView({ block: 'nearest' }));
       }
       notifyPendingChanged();
       refreshDevices();
@@ -315,6 +319,11 @@ export function WorkspacePage() {
         setFieldErrors({ [err.body.field]: fieldErrorText(err) });
       } else {
         setError(`Kaydedilemedi: ${errorText(err)}`);
+      }
+      // Adding to a device is started from the devices table, far from the form and the page top:
+      // the reason is also shown where the operator is looking.
+      if (deviceId) {
+        showToast({ type: 'error', title: 'Fotoğraf cihaza eklenemedi', message: fieldErrorText(err) ?? errorText(err) });
       }
     } finally {
       setSubmitting(false);
@@ -576,7 +585,7 @@ export function WorkspacePage() {
               onSubmit={approve}
               onSkip={skip}
               devices={devices.filter((d) => d.deviceType === typeDefinition.key)}
-              onAssign={(deviceId, fields) => approve(fields, { deviceId })}
+              onAssign={assignTo}
               collectRef={collectFields}
             />
           )}
@@ -648,7 +657,11 @@ function CommitResult({ result, resolvingKey, onKeep, onOverwrite, onClose }) {
   const { conflicts } = result;
   const { title, detail } = commitSummary(result);
   return (
-    <IxMessageBar type={conflicts.length ? 'warning' : 'success'} className="page-message" onClosedChange={onClose}>
+    <IxMessageBar
+      type={conflicts.length ? 'warning' : 'success'}
+      className="page-message commit-result"
+      onClosedChange={onClose}
+    >
       <div>
         {title} · {detail}
       </div>
