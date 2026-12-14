@@ -39,8 +39,10 @@ export function AppShell() {
     return onPendingChanged(refresh);
   }, [pathname]);
 
+  // Only the md breakpoint: the menu stays a narrow rail on every screen and, when expanded, opens over the
+  // content instead of pushing it 240 px to the right (the lg default on wide screens).
   return (
-    <IxApplication>
+    <IxApplication breakpoints={['md']}>
       <IxApplicationHeader slot="application-header" name="Pano Kalite Kontrol" />
       <IxMenu slot="menu">
         <IxMenuItem
