@@ -112,7 +112,7 @@ npm run migration:revert    # son migration'ı geri al
 | POST | `/api/orders/:orderNo/panels` | Pano ekleme: `{ panelNo }`, rapor sırasının sonuna. `201`; siparişte varsa `409 PANEL_EXISTS` |
 | GET | `/api/orders/:orderNo/panels/:panelNo` | Tek pano ve sipariş başlık bilgisi |
 | GET | `/api/orders/:orderNo/panels/:panelNo/images` | Panonun görselleri, alanlarıyla, en yeni üstte |
-| GET | `/api/orders/:orderNo/panels/:panelNo/devices` | Panonun cihazları (tag / designation / yellowLabel + alanlar) |
+| GET | `/api/orders/:orderNo/panels/:panelNo/devices` | Panonun cihazları (tag / designation / yellowLabel + alanlar, `missingFields`, `complete`) |
 | GET | `/api/devices/:id` | Tek cihaz, pano ve sipariş no ile |
 | POST | `/api/devices/commit` | Operatör onayı: görselin değerlerini cihaz kaydına yazar (aşağıya bakın) |
 
@@ -152,6 +152,18 @@ Tek transaction içinde:
 4. Görselin her alanına operatör kararı yazılır: okunanı aynen onayladıysa `approved`, değiştirdiyse `corrected`,
    ayrıca `reviewedValue`, `reviewedBy`, `reviewedAt`. Görsel cihaza bağlanır ve `status = reviewed` olur.
 
+**Mevcut cihaza ekleme.** ID No'su görünmeyen bir kare (ör. yalnızca sarı etiketli ön yüz) cihazını bulamaz. İstek
+`deviceId` ile gelirse cihaz `mergeKey` ile aranmaz, o cihaz kullanılır; birleştirme ve çelişki kuralları aynıdır.
+Cihaz aynı türde (`400 DEVICE_TYPE_MISMATCH`) ve görselin panosunda (`400 DEVICE_NOT_IN_PANEL`) olmalı; yoksa
+`404 DEVICE_NOT_FOUND`. Karede ID No da girilmişse cihazınkiyle aynı olmalı (`400 MERGE_KEY_MISMATCH`, `field` ve
+`deviceMergeKey` ile).
+
+**Eksik cihaz.** Tek zorunlu alan birleştirme anahtarıdır; cihaz eksik alanlarla açılır ve sonraki fotoğraflar boş
+alanları doldurur. Tür tanımında `reportRequired` işaretli alanlar (kesicide ID No, MLFB, In, sarı etiket; tag ve
+designation sarı etiketten türediği için ayrıca aranmaz, opsiyonlar zorunlu değil) boşsa cihaz kaydı
+`complete: false` ve `missingFields` ile döner; işaretli alanı olmayan türde `complete: null`. Bu kaydı engellemez:
+çalışma alanında rozet ve filtre, pano listesinde `incompleteDeviceCount`, rapor üretiminde uyarı içindir.
+
 Cevap: `{ device, created, moved, filled, overwritten, conflicts }`. Aynı görsel ikinci kez onaylanamaz
 (`409 IMAGE_ALREADY_REVIEWED`); tek istisna, çelişki görüldükten sonra aynı isteğin en az bir alanı `incoming` olarak
 tekrar gönderilmesidir ("Yeniyi yaz"). Bu yalnızca görselin bağlı olduğu cihaz için geçerlidir.
@@ -170,7 +182,8 @@ Adresleme: doğal anahtarı olan kaynak numarasıyla (sipariş, sipariş içinde
 - `image` — tek dosya, JPG/JPEG/PNG (içerik byte imzasıyla doğrulanır), varsayılan en fazla 15 MB / 50 MP
 - `deviceType` — `panel_label`, `circuit_breaker`, `current_transformer`, `voltage_transformer`, `relay`
   (alanlar ve birleştirme anahtarı: `GET /api/device-types`, tanım: `src/devices/deviceTypes.js`)
-- `orderNo`, `panelNo` — opsiyonel; `panelNo` verilirse `orderNo` zorunlu. Sipariş/pano yoksa oluşturulur.
+- `orderNo`, `panelNo` — opsiyonel; `panelNo` verilirse `orderNo` zorunlu. Sipariş ve pano önceden kayıtlı olmalı
+  (yoksa `404`); yükleme kayıt açmaz.
 
 ```bash
 curl -F "image=@kesici.jpg" -F deviceType=circuit_breaker -F orderNo=7024068125 -F panelNo=10 \
@@ -330,17 +343,26 @@ API farklı bir adresteyse: `API_URL=http://host:port npm run dev`.
 | Ekran | Yol | Durum |
 |---|---|---|
 | Siparişler | `/orders` | Sunucu tarafı arama (250 ms), pano/cihaz sayıları ve durum. "Yeni sipariş" formu (sipariş no, müşteri, pano tipi, kontrol eden); kayıttan sonra sipariş sayfası açılır. Kayıtlı pano etiketteki numaralarla açılır. |
-| Sipariş | `/orders/:orderNo` | Panolar PL sırasıyla, cihaz/fotoğraf sayısı ve durum; satır çalışma alanını açar. "Pano ekle" panoyu listenin sonuna ekler. |
-| Pano çalışma alanı | `/orders/:orderNo/panels/:panelNo` | Fotoğraflar API'den; `?image=<id>` o fotoğrafı seçili açar. Cihaz türü seçimi, çoklu yükleme, alan düzenleme. Kayıtlı olmayan pano "Pano bulunamadı" gösterir, yükleme yapılamaz. |
+| Sipariş | `/orders/:orderNo` | Panolar PL sırasıyla, "3 cihaz · 1 eksik", fotoğraf sayısı ve durum; satır çalışma alanını açar. "Pano ekle" panoyu listenin sonuna ekler. |
+| Pano çalışma alanı | `/orders/:orderNo/panels/:panelNo` | Solda yükleme, seçili fotoğrafın büyük önizlemesi ve fotoğraf şeridi; sağda alanlar; altta panonun cihazları. `?image=<id>` o fotoğrafı seçili açar. Kayıtlı olmayan pano "Pano bulunamadı" gösterir, yükleme yapılamaz. |
 | Onay bekleyenler | `/pending` | Tüm siparişlerde bekleyen fotoğraflar, en yeni üstte; satır panoyu o fotoğraf seçili açar. Menüde sayı rozeti. |
-| Rapor | `/orders/:orderNo/report` | API yok, boş durum gösterir. |
+| Rapor | `/orders/:orderNo/report` | Yalnızca "Excel indir" ve "PDF indir"; rapor servisi eklenene kadar kapalı. |
+
+Sipariş, çalışma alanı ve rapor sayfalarının başında `Siparişler › Sipariş › Pano` breadcrumb'ı vardır. Sol menü
+her ekranda dar bir şerittir; açılınca içeriğin üzerine gelir, içeriği itmez.
 
 Çalışma alanıyla ilgili notlar:
 
+- Birden fazla fotoğraf (dosya seçici veya sürükle-bırak) birlikte seçilebilir: hepsi listeye "Sırada" düşer, sonra
+  seçilme sırasıyla tek tek gönderilip okunur (Gönderiliyor → Okunuyor → okundu · onay bekliyor). Biri başarısız
+  olursa hatası kendi satırında kalır, sıra devam eder. Yalnızca grubun ilk biten fotoğrafı seçilir.
+- Seçili fotoğraf solda büyük gösterilir; tıklama o noktaya 3x yakınlaştırır, tekerlek imlecin çevresinde
+  yakınlaştırır, sürükleme kaydırır. Form yanında açık kalır: ID No etikette okunurken yazılır.
 - Kalite kontrolünden geçemeyen fotoğraf (`422`) listede uyarıyla kalır, sebebi Türkçe yazılır ve
   "Yeniden çek" ile aynı satırda tekrar yüklenebilir.
 - Sağdaki form seçili cihaz türünün alanlarını gösterir (`GET /api/device-types`); fotoğraf seçilince tür
-  fotoğrafınkine geçer. Fotoğraf olmadan da değerler elle girilebilir. Birleştirme anahtarı zorunlu işaretlidir.
+  fotoğrafınkine geçer. Fotoğraf olmadan da değerler elle girilebilir. Tek zorunlu alan birleştirme anahtarıdır;
+  fotoğrafta olmayan alan nötr görünür ("Bu fotoğrafta yok — boş bırakılabilir").
 - Kesici ve pano etiketi fotoğrafları yüklenirken okunur; alanlar sunucunun skoruyla gelir, renkler ≥80 / 50–79 / <50
   eşikleriyle uygulanır, şüpheli alanın altında sunucunun notu yazar. Okunamayan fotoğraf için uyarı çıkar, değerler
   elle girilir. Diğer türler okunmaz.
@@ -349,7 +371,11 @@ API farklı bir adresteyse: `API_URL=http://host:port npm run dev`.
 - "Onayla ve kaydet" değerleri cihaz kaydına yazar; çelişen alanlar yazılmaz, mesajda listelenir. Her çelişki
   satırında "Kayıtlıyı tut" (istek atmaz) ve "Yeniyi yaz" (aynı onay `resolveConflicts` ile) vardır. Başka panoda kayıtlı
   cihaz için uyarı ve "Bu panoya taşı" butonu çıkar. Onaydan sonra sıradaki bekleyen fotoğrafa geçilir.
-  "Atla" sunucuya gitmez, sonraki fotoğrafa geçer. Son alanda Enter onaylar.
+  "Atla" sunucuya gitmez, sonraki fotoğrafa geçer. Son alanda Enter onaylar. Çelişkisiz onay bir toast ile bildirilir.
+- ID No'su görünmeyen kare "Mevcut cihaza ekle" menüsünden ya da cihaz tablosundaki "Bu fotoğrafı bu cihaza ekle" ile
+  panodaki bir cihaza eklenir (`deviceId`).
+- "Bu panodaki cihazlar" (daraltılabilir): türe göre tablolar, ID No başta, boş rapor alanı "boş" olarak işaretli,
+  "eksik / tamam" rozeti ve "Yalnızca eksik olanlar" filtresi. Her onaydan sonra yenilenir.
 - Gönderilen değerler input'ların o anki içeriğinden okunur (barkod okuyucu gibi hızlı girişte son karakterler
   kaybolmasın diye).
 - Menüdeki onay bekleyen sayısı her sayfa geçişinde ve yüklemeden sonra yeniden okunur.
