@@ -1,5 +1,5 @@
-import { IxContent, IxContentHeader, IxEmptyState, IxMessageBar, IxSpinner } from '@siemens/ix-react';
-import { iconSuccess } from '@siemens/ix-icons/icons';
+import { IxContent, IxContentHeader, IxEmptyState, IxIcon, IxMessageBar, IxSpinner } from '@siemens/ix-react';
+import { iconChevronRightSmall, iconSuccess } from '@siemens/ix-icons/icons';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { getPendingImages } from '../api/images.js';
@@ -21,7 +21,8 @@ export function PendingPage() {
       .catch((err) => setError(`Onay bekleyenler alınamadı: ${errorText(err)}`));
   }, []);
 
-  const open = (image) => navigate(panelPath({ orderNo: image.orderNo, panelNo: image.panelNo, imageId: image.id }));
+  const open = (image) =>
+    navigate(panelPath({ orderNo: image.orderNo, panelNo: image.panelNo, imageId: image.id, from: 'pending' }));
 
   return (
     <IxContent>
@@ -51,6 +52,7 @@ export function PendingPage() {
                 <th>Sipariş · pano</th>
                 <th>Yüklendi</th>
                 <th>Durum</th>
+                <th aria-label="Aç" />
               </tr>
             </thead>
             <tbody>
@@ -76,6 +78,14 @@ export function PendingPage() {
                     <td>{formatDateTime(image.createdAt)}</td>
                     <td>
                       <StatusPill status={image.status} />
+                    </td>
+                    {/* The chevron and the hover say the row opens something. */}
+                    <td className="num">
+                      {openable && (
+                        <span className="open-hint">
+                          Aç <IxIcon name={iconChevronRightSmall} size="16" />
+                        </span>
+                      )}
                     </td>
                   </tr>
                 );

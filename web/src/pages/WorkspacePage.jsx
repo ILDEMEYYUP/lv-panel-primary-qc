@@ -44,6 +44,8 @@ export function WorkspacePage() {
   // ?image=<id> opens the workspace with that image selected (e.g. from the pending queue).
   const [searchParams] = useSearchParams();
   const requestedImageId = searchParams.get('image');
+  // Opened from the pending list: the page says so and links back.
+  const [fromPending, setFromPending] = useState(searchParams.get('from') === 'pending');
 
   const [deviceTypes, setDeviceTypes] = useState([]);
   const [deviceType, setDeviceType] = useState(DEFAULT_DEVICE_TYPE);
@@ -112,6 +114,20 @@ export function WorkspacePage() {
     // requestedImageId only picks the initial selection; it must not reload the panel.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderNo, panelNo]);
+
+  // A photo asked for by the URL (e.g. from the pending list) is scrolled to inside the strip once the list
+  // is there. Only the strip scrolls, not the page: the notice and the large preview stay at the top.
+  const scrolledTo = useRef(null);
+  useEffect(() => {
+    if (!requestedImageId || scrolledTo.current === requestedImageId || selectedKey !== requestedImageId) return;
+    const item = document.querySelector(`ix-list-item[data-key="${CSS.escape(requestedImageId)}"]`);
+    if (!item) return;
+    scrolledTo.current = requestedImageId;
+    // ix-list scrolls an element inside its shadow root; without it, fall back to scrolling the page.
+    const scroller = item.closest('ix-list')?.shadowRoot?.querySelector('.list');
+    if (scroller) scroller.scrollTop += item.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    else item.scrollIntoView({ block: 'nearest' });
+  });
 
   useEffect(() => {
     const urls = previewUrls.current;
@@ -394,6 +410,20 @@ export function WorkspacePage() {
           headerTitle={`Pano ${panelNo}`}
         />
       </div>
+
+      {fromPending && (
+        <IxMessageBar type="information" className="page-message" onClosedChange={() => setFromPending(false)}>
+          <div className="message-body">
+            <span>
+              Onay bekleyenler listesinden geldin. Seçtiğin fotoğraf açıldı:{' '}
+              <strong>{selected?.image.original.name ?? '…'}</strong>
+            </span>
+            <IxButton variant="tertiary" onClick={() => navigate('/pending')}>
+              Listeye dön
+            </IxButton>
+          </div>
+        </IxMessageBar>
+      )}
 
       {error && (
         <IxMessageBar type="danger" className="page-message" onClosedChange={() => setError(null)}>

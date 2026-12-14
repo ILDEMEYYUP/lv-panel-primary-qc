@@ -12,6 +12,7 @@ export function PhotoList({ rows, selectedKey, onSelect, onRetake, onRemove }) {
         row.status === 'uploaded' ? (
           <IxListItem
             key={row.key}
+            data-key={row.key}
             active
             selected={row.key === selectedKey}
             // Native events, not itemClick: iX 6.1 drops itemClick when any ancestor has a tabindex, and
