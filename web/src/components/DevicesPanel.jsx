@@ -7,8 +7,9 @@ import { StepHeader } from './StepHeader.jsx';
 // The devices already recorded in this panel, one table per device type. The merge key comes first: the
 // operator recognises a device by its ID No. A device is "eksik" while a field the PL report needs is empty
 // (deviceTypes.js: reportRequired); that never blocks saving, it only shows what is still to be photographed.
-// With a photo waiting for review, each device of its type offers to take that photo (onAssign).
-export function DevicesPanel({ devices, deviceTypes, assignType = null, assigning = false, onAssign }) {
+// Only while a photo awaiting review is selected (assignPhoto: its name and type), each device of that type
+// offers to take it (onAssign), and a line above the tables says which photo that is.
+export function DevicesPanel({ devices, deviceTypes, assignPhoto = null, assigning = false, onAssign }) {
   const [onlyIncomplete, setOnlyIncomplete] = useState(false);
   const incompleteCount = devices.filter((d) => d.complete === false).length;
   const shown = onlyIncomplete ? devices.filter((d) => d.complete === false) : devices;
@@ -22,9 +23,9 @@ export function DevicesPanel({ devices, deviceTypes, assignType = null, assignin
         description="Onayladığın fotoğraflardan oluşan cihaz kayıtları. Rapora bunlar girer."
       >
         {incompleteCount > 0 && (
-          <IxTypography format="body-sm" textColor="warning">
-            {incompleteCount} eksik
-          </IxTypography>
+          <IxButton variant="tertiary" onClick={() => setOnlyIncomplete((current) => !current)}>
+            {onlyIncomplete ? 'Tümünü göster' : `${incompleteCount} eksik — göster`}
+          </IxButton>
         )}
       </StepHeader>
       {devices.length === 0 ? (
@@ -37,6 +38,12 @@ export function DevicesPanel({ devices, deviceTypes, assignType = null, assignin
             disabled={incompleteCount === 0 && !onlyIncomplete}
             onCheckedChange={(e) => setOnlyIncomplete(e.detail)}
           />
+          {assignPhoto && (
+            <IxTypography format="body-sm" textColor="secondary">
+              Seçili fotoğraf: <strong>{assignPhoto.name}</strong>. ID No'su görünmüyorsa ait olduğu cihazın satırında
+              "Bu fotoğrafı bu cihaza ekle"ye bas.
+            </IxTypography>
+          )}
           {types.length === 0 ? (
             <IxEmptyState layout="compact" icon={iconSearch} header="Eksik cihaz yok" />
           ) : (
@@ -45,7 +52,7 @@ export function DevicesPanel({ devices, deviceTypes, assignType = null, assignin
                 key={type.key}
                 type={type}
                 devices={shown.filter((d) => d.deviceType === type.key)}
-                canAssign={assignType === type.key}
+                canAssign={assignPhoto?.deviceType === type.key}
                 assigning={assigning}
                 onAssign={onAssign}
               />
@@ -62,7 +69,16 @@ function DeviceTable({ type, devices, canAssign, assigning, onAssign }) {
   const columns = type.fields.filter((f) => f.key !== type.mergeKey && !f.derivedFrom);
   return (
     <div className="table-wrap">
-      <IxTypography format="h5">{deviceTypeLabel(type.key, type.label)}</IxTypography>
+      <IxTypography format="h5">
+        {deviceTypeLabel(type.key, type.label)}
+        {/* Scope decision: only circuit breakers are read from photos. */}
+        {!type.extract && (
+          <IxTypography format="body-sm" textColor="secondary" className="inline-text">
+            {' '}
+            — elle girilir · otomatik okuma yalnızca kesiciler için
+          </IxTypography>
+        )}
+      </IxTypography>
       <table className="ix-table data-table">
         <thead>
           <tr>
@@ -116,7 +132,11 @@ function CompletenessPill({ device }) {
   return device.complete ? (
     <IxPill variant="success">tamam</IxPill>
   ) : (
-    <IxPill variant="warning" tooltipText={`Boş: ${device.missingFields.map((k) => fieldLabel(k)).join(', ')}`}>
+    <IxPill
+      variant="warning"
+      className="hint-pill"
+      tooltipText={`Boş alanlar: ${device.missingFields.map((k) => fieldLabel(k)).join(', ')}`}
+    >
       eksik
     </IxPill>
   );

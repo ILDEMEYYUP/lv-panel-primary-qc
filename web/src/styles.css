@@ -315,6 +315,11 @@ ix-card {
   display: inline;
 }
 
+/* A pill that explains itself on hover. */
+.hint-pill {
+  cursor: help;
+}
+
 .code-link,
 .data-table .code {
   font: var(--si-sys-typography-code-lg);

@@ -553,7 +553,11 @@ export function WorkspacePage() {
       <DevicesPanel
         devices={devices}
         deviceTypes={deviceTypes}
-        assignType={selected && selected.image.status !== 'reviewed' ? selected.image.deviceType : null}
+        assignPhoto={
+          selected && selected.image.status !== 'reviewed'
+            ? { name: selected.image.original.name, deviceType: selected.image.deviceType }
+            : null
+        }
         assigning={submitting}
         onAssign={(device) => assignTo(device.id)}
       />
