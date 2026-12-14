@@ -20,8 +20,8 @@ export async function create({ orderId, panelId, fields, ...image }) {
 // Görselden okunan değerler yüklemede açılan alan satırlarına yazılır ve görsel onay beklemeye geçer.
 export async function saveExtraction(id, fields) {
   await dataSource.transaction(async (manager) => {
-    for (const { key, value, confidence, score, note } of fields) {
-      await manager.update(ImageField, { imageId: id, key }, { value, confidence, score, note });
+    for (const { key, value, confidence, score, note, ocrValue = null } of fields) {
+      await manager.update(ImageField, { imageId: id, key }, { value, confidence, score, note, ocrValue });
     }
     await manager.update(Image, id, { status: IMAGE_STATUS.EXTRACTED });
   });

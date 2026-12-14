@@ -22,9 +22,9 @@ const { config } = await import('../src/config.js');
 const { DEVICE_TYPES } = await import('../src/devices/deviceTypes.js');
 const { normalizeValue, parseYellowLabel } = await import('../src/extraction/parsers.js');
 const { buildPrompt, promptFields } = await import('../src/extraction/prompt.js');
-const { SIGNALS, isLowQuality, scoreField } = await import('../src/extraction/score.js');
+const { OCR_DISAGREES_CAP, SIGNALS, compareWithOcr, isLowQuality, ocrSuggestion, scoreField } = await import('../src/extraction/score.js');
 const { readFields } = await import('../src/extraction/vision.js');
-const { findCandidates, fuzzyContains, maxDistance, normalize } = await import('../src/extraction/match.js');
+const { findCandidates, fuzzyContains, fuzzyFind, maxDistance, normalize, sameValue } = await import('../src/extraction/match.js');
 
 after(() => {
   stub.closeAllConnections();
@@ -120,10 +120,59 @@ describe('scoreField', () => {
     }
   });
 
+  it('adds 30 when OCR agrees and drops the model-doubt note', () => {
+    const doubtful = { ...good, confidence: 0.5 };
+    assert.deepEqual(scoreField({ ...doubtful, ocr: { verdict: 'agrees' } }), { score: SIGNALS.format + 30, note: null });
+    assert.equal(scoreField({ ...good, ocr: { verdict: 'agrees' } }).score, 100);
+  });
+
+  it('caps at 45 and says what OCR read when it read a different pattern-valid value', () => {
+    const scored = scoreField({ ...good, known: new Set(['OE/260603600069']), ocr: { verdict: 'disagrees', ocrValue: 'OE/260603600060' } });
+    assert.equal(scored.score, OCR_DISAGREES_CAP);
+    assert.equal(scored.note, 'OCR farklı okudu: OE/260603600069 / OE/260603600060');
+  });
+
+  it('never penalises an OCR that found nothing', () => {
+    assert.deepEqual(scoreField({ ...good, ocr: { verdict: 'none', ocrValue: null } }), scoreField(good));
+  });
+
   it('flags a photo outside the comfortable brightness/sharpness range', () => {
     assert.equal(isLowQuality({ brightness: 130, sharpness: 300 }), false);
     assert.equal(isLowQuality({ brightness: config.quality.lowBrightness - 1, sharpness: 300 }), true);
     assert.equal(isLowQuality({ brightness: 130, sharpness: config.quality.lowSharpness - 1 }), true);
+  });
+});
+
+describe('compareWithOcr', () => {
+  const idNo = field('circuit_breaker', 'idNo');
+  const current = field('circuit_breaker', 'ratedCurrent');
+  const yellow = field('circuit_breaker', 'yellowLabel');
+  const compare = (definition, value, ocrText) => compareWithOcr({ definition, deviceType: 'circuit_breaker', value, ocrText });
+
+  it('agrees on the same value whatever the whitespace', () => {
+    assert.deepEqual(compare(current, '1000A', 'In max 1000 A\n66 kA'), { verdict: 'agrees', ocrValue: '1000A' });
+    assert.deepEqual(compare(idNo, 'OE/260603600069', 'ID-No.: OE/ 260603600069'), { verdict: 'agrees', ocrValue: 'OE/260603600069' });
+  });
+
+  it('disagrees on a different pattern-valid reading even if it is one edit away', () => {
+    assert.deepEqual(compare(idNo, 'OE/260603600069', 'OE/260603600060'), { verdict: 'disagrees', ocrValue: 'OE/260603600060' });
+    assert.equal(compare(current, '5000A', 'In max 1000 A').verdict, 'disagrees');
+  });
+
+  it('agrees through a length-scaled fuzzy match when OCR has no pattern-valid reading', () => {
+    assert.equal(compare(idNo, 'OE/260603600069', '0E/26O603600069').verdict, 'agrees');
+  });
+
+  it('suggests only when the vision value is missing and OCR found exactly one candidate', () => {
+    assert.deepEqual(compare(idNo, null, 'OE/260603600069'), { verdict: 'suggestion', ocrValue: 'OE/260603600069' });
+    assert.equal(compare(idNo, null, 'OE/260603600069 OE/260603600079').verdict, 'none');
+    assert.deepEqual(ocrSuggestion(), { score: 40, note: 'Yalnızca OCR okudu — doğrula' });
+  });
+
+  it('gives no signal for fields not marked ocr (yellow label) or without OCR text', () => {
+    assert.equal(compare(yellow, '-QA1 -LBB01', '-QA1\n-LBB01').verdict, 'none');
+    assert.equal(compare(yellow, null, '-QA1 -LBB01').verdict, 'none');
+    assert.equal(compare(idNo, 'OE/260603600069', null).verdict, 'none');
   });
 });
 
@@ -181,9 +230,31 @@ describe('readFields (Gemini REST)', () => {
     await assert.rejects(call(), { code: 'VISION_INVALID_RESPONSE' });
   });
 
-  it('gives up after the timeout', async () => {
-    respond = () => {}; // never answers
+  it('gives up after the timeout, retried once', async () => {
+    let calls = 0;
+    respond = () => calls++; // never answers
     await assert.rejects(call(), { code: 'VISION_TIMEOUT' });
+    assert.equal(calls, 2);
+  });
+
+  it('retries once on 503 and returns the second answer', async () => {
+    let calls = 0;
+    respond = (req, res) => {
+      if (++calls === 1) return res.writeHead(503, { 'content-type': 'application/json' }).end('{"error":{"message":"busy"}}');
+      answer({ candidates: [{ content: { parts: [{ text: '{"idNo":{"value":null,"confidence":0}}' }] } }] })(req, res);
+    };
+    assert.deepEqual(await call(), { idNo: { value: null, confidence: 0 } });
+    assert.equal(calls, 2);
+  });
+
+  it('does not retry an error that a retry cannot fix (429 quota)', async () => {
+    let calls = 0;
+    respond = (req, res) => {
+      calls++;
+      res.writeHead(429, { 'content-type': 'application/json' }).end('{"error":{"message":"quota"}}');
+    };
+    await assert.rejects(call(), { status: 429 });
+    assert.equal(calls, 1);
   });
 
   describe('without a key', () => {
@@ -209,7 +280,7 @@ describe('OCR matching (match.js)', () => {
 
   it('scales the allowed edit distance with the value length', () => {
     assert.equal(maxDistance('5000A'), 0);
-    assert.equal(maxDistance('OE/261006500143'), 1);
+    assert.equal(maxDistance('OE/260000000143'), 1);
     assert.equal(maxDistance('3WA1110-3AE02-0AA0'), 2);
   });
 
@@ -219,16 +290,34 @@ describe('OCR matching (match.js)', () => {
   });
 
   it('tolerates small OCR slips on long values only', () => {
-    assert.equal(fuzzyContains('ID-No. OE/26100650014', 'OE/261006500143'), true);
+    assert.equal(fuzzyContains('ID-No. OE/26000000014', 'OE/260000000143'), true);
     assert.equal(fuzzyContains('3WA1110-3AE02-0AAO Z=D80', '3WA1110-3AE02-0AA0'), true);
-    assert.equal(fuzzyContains('OE/267077600047', 'OE/261011600047'), false);
+    assert.equal(fuzzyContains('OE/260700700047', 'OE/260000000047'), false);
   });
 
   it('finds pattern matches inside text with the field patterns of deviceTypes.js', () => {
-    const text = 'ID-No.\nOE/261006500143 3WA1110-3AE02-0AA0\nXOE/2610065001431';
-    assert.deepEqual(findCandidates(text, 'idNo'), ['OE/261006500143']);
+    const text = 'ID-No.\nOE/260000000143 3WA1110-3AE02-0AA0\nXOE/2600000001431';
+    assert.deepEqual(findCandidates(text, 'idNo'), ['OE/260000000143']);
     assert.deepEqual(findCandidates(text, 'productCode'), ['3WA1110-3AE02-0AA0']);
     assert.deepEqual(findCandidates('', 'idNo'), []);
     assert.deepEqual(findCandidates(text, 'tag'), []);
+  });
+
+  it('ignores whitespace in the read text: 1000 A, OE/ 2610…, two-line labels', () => {
+    assert.deepEqual(findCandidates('In max 1000 A\n66 kA', 'ratedCurrent'), ['1000A']);
+    assert.deepEqual(findCandidates('ID-No.: OE/ 260000000143', 'idNo'), ['OE/260000000143']);
+    assert.deepEqual(findCandidates('SIEMENS\n-QA1\n-LBB01\nWA11', 'yellowLabel'), ['-QA1-LBB01']);
+  });
+
+  it('takes the longest match at each position, not its prefixes', () => {
+    assert.deepEqual(findCandidates('3WA1110-3AE02-0AA0\nZ D80  F40\n690 V', 'productOptions'), ['ZD80F40']);
+  });
+
+  it('compares values without whitespace on both sides', () => {
+    assert.equal(sameValue('1000 A', '1000A'), true);
+    assert.equal(sameValue('Z D80 F40', 'ZD80F40'), true);
+    assert.equal(sameValue('1000A', '5000A'), false);
+    assert.equal(fuzzyFind('In max 5OOO A', '5000A'), '5OOOA');
+    assert.equal(fuzzyContains('In max 1000 A', '5000A'), false);
   });
 });

@@ -2,21 +2,38 @@
 // alan bazında isabet oranını basar. Sunucu tarafından import edilmez; skor ağırlıkları (score.js)
 // bu ölçüme göre ayarlanır.
 //
-//   node scripts/ocr-trial.js [çıktı.csv]
+//   node scripts/ocr-trial.js [--engine service|tesseract] [çıktı.csv]
 //
-// Beklenen değerler scripts/ocr-ground-truth.json'dadır: { "<dosya adı>": { "productCode": …, "idNo": … } }.
-// Beklenen değeri null olan fotoğraf o alanın oranına girmez (fotoğrafta o alan yok).
+// service (varsayılan): ocr-service/ (PaddleOCR), OCR_URL ya da http://localhost:8001 adresinde çalışıyor olmalı.
+// tesseract: scripts/tesseract/ (tesseract.js), karşılaştırma için.
+//
+// Beklenen değerler scripts/ocr-ground-truth.json'dadır (git dışında, gerçek ID numaraları içerir):
+// { "<dosya adı>": { "productCode": …, "idNo": …, "yellowLabel": …, "ratedCurrent": … } }. Her fotoğrafta yalnızca
+// karede görünen alanlar doludur; null "bu karede yok" demektir, ıskalama sayılmaz ve oranlara girmez.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findCandidates, fuzzyContains } from '../src/extraction/match.js';
-import { readText, terminateOcr } from '../src/extraction/ocr.js';
+import { findCandidates, fuzzyContains, sameValue } from '../src/extraction/match.js';
+
+const args = process.argv.slice(2);
+const engineIndex = args.indexOf('--engine');
+const engine = engineIndex >= 0 ? args.splice(engineIndex, 2)[1] : 'service';
+if (!['service', 'tesseract'].includes(engine)) throw new Error(`Unknown engine: ${engine}`);
+// config.js ortam değişkenlerini yüklenirken okur; adres modüllerden önce atanır.
+process.env.OCR_URL ||= 'http://localhost:8001';
+const { readText, terminateOcr } = await import('./tesseract/ocr.js');
+const { readTextFromService } = await import('../src/extraction/ocrService.js');
+const { prepareForVision } = await import('../src/extraction/preprocess.js');
+// Servis, yükleme akışındaki gibi görsel modele giden görüntüyü alır.
+const read = engine === 'service' ? async (file) => readTextFromService(await prepareForVision(file)) : readText;
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const photosDir = path.resolve(scriptsDir, '../../reference/photos');
 const groundTruthPath = path.join(scriptsDir, 'ocr-ground-truth.json');
-const outputPath = path.resolve(process.argv[2] ?? path.join(scriptsDir, 'ocr-trial-results.csv'));
-const FIELDS = ['productCode', 'idNo'];
+const outputPath = path.resolve(args[0] ?? path.join(scriptsDir, `ocr-trial-results${engine === 'service' ? '' : `-${engine}`}.csv`));
+const FIELDS = ['productCode', 'idNo', 'yellowLabel', 'ratedCurrent'];
+// Ortalamanın içinde kaybolmasın diye ayrıca raporlanan zor kareler.
+const HARD_FRAMES = { 8: 'etiket karede çok küçük', 9: '90° dönük', 16: 'bulanık' };
 
 const groundTruth = JSON.parse(await fs.readFile(groundTruthPath, 'utf8'));
 const photos = (await fs.readdir(photosDir))
@@ -26,7 +43,7 @@ const photos = (await fs.readdir(photosDir))
 const rows = [];
 for (const name of photos) {
   const started = performance.now();
-  const result = await readText(path.join(photosDir, name));
+  const result = await read(path.join(photosDir, name));
   const elapsedMs = Math.round(performance.now() - started);
 
   const settings = result.settings ? `psm${result.settings.psm} thr${result.settings.threshold ?? 'off'} w${result.settings.width}` : '';
@@ -44,12 +61,15 @@ for (const name of photos) {
       FIELDS.map((f) => `${f}=${row[f].outcome || '-'} [${row[f].candidates.join(' ')}]`).join('  '),
   );
 }
-await terminateOcr();
+if (engine === 'tesseract') await terminateOcr();
 
-// exact: desene uyan aday beklenenle aynı · fuzzy: yalnızca bulanık eşleşme · miss: bulunamadı · '': beklenen yok
+// exact: desene uyan aday beklenenle aynı · wrong: desene uyan aday var ama hiçbiri beklenen değil (skorda
+// "OCR farklı okudu" olurdu) · fuzzy: desene uyan aday yok, yalnızca bulanık eşleşme · miss: bulunamadı ·
+// '': beklenen yok (oranlara girmez).
 function outcomeOf(expected, candidates, text) {
   if (!expected) return '';
-  if (candidates.includes(expected)) return 'exact';
+  if (candidates.some((value) => sameValue(value, expected))) return 'exact';
+  if (candidates.length > 0) return 'wrong';
   return fuzzyContains(text, expected) ? 'fuzzy' : 'miss';
 }
 
@@ -65,22 +85,31 @@ const csvRows = rows.map((r) => [
 ]);
 await fs.writeFile(outputPath, [csvHeader, ...csvRows].map((cols) => cols.map(csvCell).join(',')).join('\n') + '\n');
 
-console.log(`\n${rows.length} photos → ${outputPath}\n`);
+console.log(`\n${engine}: ${rows.length} photos → ${outputPath}\n`);
+
+// Sunuma konabilecek tablolar (Markdown). Değer içermez, yalnızca sayılar.
+const count = (list, field, outcome) => list.filter((r) => r[field].outcome === outcome).length;
+console.log('| Alan | Beklenen | Birebir | Yalnız bulanık | Yanlış ama desene uygun | Bulunamadı |');
+console.log('|---|---|---|---|---|---|');
 for (const field of FIELDS) {
   const scored = rows.filter((r) => r[field].expected);
-  const exact = scored.filter((r) => r[field].outcome === 'exact').length;
-  const fuzzy = scored.filter((r) => r[field].outcome === 'fuzzy').length;
-  const withCandidate = rows.filter((r) => r[field].candidates.length > 0).length;
-  const wrongCandidate = scored.filter((r) => r[field].candidates.length > 0 && !r[field].candidates.includes(r[field].expected)).length;
   console.log(
-    `${field.padEnd(12)} expected in ${scored.length}: exact ${rate(exact, scored.length)}, ` +
-      `exact+fuzzy ${rate(exact + fuzzy, scored.length)}, wrong candidate ${wrongCandidate} · ` +
-      `any candidate in ${withCandidate}/${rows.length} photos`,
+    `| ${field} | ${scored.length} | ${rate(count(scored, field, 'exact'), scored.length)} | ${count(scored, field, 'fuzzy')} | ` +
+      `${count(scored, field, 'wrong')} | ${count(scored, field, 'miss')} |`,
   );
 }
-const crops = Object.entries(Object.groupBy(rows, (r) => r.crop)).map(([crop, list]) => `${crop} ${list.length}`);
+
 const times = rows.map((r) => r.elapsedMs).sort((a, b) => a - b);
-console.log(`crop: ${crops.join(', ')} · time median ${times[Math.floor(times.length / 2)]} ms, max ${times.at(-1)} ms`);
+console.log(`\nSüre: ortanca ${times[Math.floor(times.length / 2)]} ms, en çok ${times.at(-1)} ms (${rows.length} fotoğraf)\n`);
+
+console.log(`| Zor kare | Durum | ${FIELDS.join(' | ')} | Süre |`);
+console.log(`|---|---|${FIELDS.map(() => '---').join('|')}|---|`);
+for (const [number, why] of Object.entries(HARD_FRAMES)) {
+  const row = rows.find((r) => photoNumber(r.name) === Number(number));
+  if (!row) continue;
+  const cells = FIELDS.map((field) => row[field].outcome || '—');
+  console.log(`| (${number}) | ${why} | ${cells.join(' | ')} | ${row.elapsedMs} ms |`);
+}
 
 function rate(hits, total) {
   return total ? `${hits}/${total} (${Math.round((hits / total) * 100)}%)` : 'n/a';

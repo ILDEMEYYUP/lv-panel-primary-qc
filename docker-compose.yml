@@ -13,5 +13,16 @@ services:
       - mssql_data:/var/opt/mssql
     restart: unless-stopped
 
+  # İkinci okuyucu (PaddleOCR). İsteğe bağlıdır: "docker compose up" yalnızca veritabanını başlatır,
+  # OCR "docker compose --profile ocr up" ile açılır. Sunucu server/.env'deki OCR_URL ile bağlanır.
+  ocr:
+    build: ./ocr-service
+    container_name: lv-panel-ocr
+    platform: linux/amd64
+    profiles: ["ocr"]
+    ports:
+      - "8001:8001"
+    restart: unless-stopped
+
 volumes:
   mssql_data:

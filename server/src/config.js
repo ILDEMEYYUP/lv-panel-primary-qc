@@ -31,8 +31,15 @@ export const config = {
     apiKey: process.env.GEMINI_API_KEY || null,
     model: process.env.GEMINI_MODEL || null,
     baseUrl: process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta',
-    timeoutMs: num(process.env.GEMINI_TIMEOUT_MS, 30_000),
+    // Ölçülen başarılı okumalar 19–122 sn sürdü; 503 ve zaman aşımında bir kez yeniden denenir (vision.js).
+    timeoutMs: num(process.env.GEMINI_TIMEOUT_MS, 120_000),
     maxSidePx: num(process.env.GEMINI_MAX_SIDE_PX, 2048),
+  },
+
+  // İkinci okuyucu: ocr-service/ (PaddleOCR). Adres yoksa OCR yapılmaz; servis kapalıysa da yükleme etkilenmez.
+  ocr: {
+    url: process.env.OCR_URL || null,
+    timeoutMs: num(process.env.OCR_TIMEOUT_MS, 60_000),
   },
 
   db: {

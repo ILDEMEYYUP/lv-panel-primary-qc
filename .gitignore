@@ -35,4 +35,4 @@ reference/
 # OCR: dil verisi ve kurum içi fotoğraflardan türeyen ölçüm dosyaları
 server/.cache/
 server/scripts/ocr-ground-truth.json
-server/scripts/ocr-trial-results.csv
+server/scripts/ocr-trial-results*.csv

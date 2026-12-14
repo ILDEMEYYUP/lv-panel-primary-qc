@@ -9,6 +9,8 @@
 // Alan tanımındaki pattern okunan değerin skorunu belirler (onayda yalnızca mergeKey'inki zorunludur),
 // hint skor notunda operatöre gösterilir (Türkçe), location modele değerin nerede olduğunu anlatır.
 // derivedFrom: modelden istenmez, okunan başka bir alandan türetilir (extraction/parsers.js).
+// ocr: ikinci okuyucunun (OCR) bu alanın skoruna sinyal verdiği alanlar. Yalnızca saha fotoğraflarında ölçülüp
+// doğrulananlar işaretlidir (scripts/ocr-measurement.md); sarı etiket ölçüldü ve bilinçli olarak dışarıda.
 export const DEVICE_COLUMNS = ['tag', 'designation', 'yellowLabel'];
 
 // ID No: "OE/" + 12 rakam (PL ve kesici etiketlerinde hep bu biçimde).
@@ -104,6 +106,7 @@ export const DEVICE_TYPES = {
         key: 'idNo',
         label: 'ID NO',
         ...ID_NO,
+        ocr: true,
         location: 'Printed after "ID-No." on the white side label next to the QR code, and vertically at the right edge of the front.',
       },
       {
@@ -111,6 +114,7 @@ export const DEVICE_TYPES = {
         label: 'In (Rated Current)',
         pattern: '^\\d{2,4}A$',
         format: 'digits followed by A, no space, e.g. 5000A',
+        ocr: true,
         hint: 'rakam + A (ör. 5000A)',
         location: 'The rated current marked "In" on the rating plate at the top right of the front.',
       },
@@ -119,6 +123,7 @@ export const DEVICE_TYPES = {
         label: '3WA Number',
         pattern: '^3(?:WA|VA)\\d{4}-\\d[A-Z]{2}\\d{2}-\\d[A-Z]{2}\\d$',
         format: 'e.g. 3WA1350-5FE61-1AA4',
+        ocr: true,
         hint: '3WA1350-5FE61-1AA4 biçimi',
         location: 'The large order number starting with 3WA (or 3VA) on the side label.',
       },

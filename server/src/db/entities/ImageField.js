@@ -15,6 +15,9 @@ export const ImageField = new EntitySchema({
     // Arayüzde gösterilen 0-100 skor ve düşük skorun sebebi ("Format beklenen desene uymuyor: OE/ + 12 rakam")
     score: { type: 'int', nullable: true },
     note: { type: 'nvarchar', length: 300, nullable: true },
+    // İkinci okuyucunun (OCR) bu alan için okuduğu değer, denetim ve hata ayıklama için. Skoru etkileyen
+    // karşılaştırmanın girdisidir; OCR yoksa ya da bir şey bulamadıysa null. API'den dönmez.
+    ocrValue: { type: 'nvarchar', length: 500, nullable: true },
     // Operatör onayı: pending → approved / corrected / skipped
     reviewStatus: { type: 'nvarchar', length: 20, default: 'pending' },
     reviewedValue: { type: 'nvarchar', length: 500, nullable: true },

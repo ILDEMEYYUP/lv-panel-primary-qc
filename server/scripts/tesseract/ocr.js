@@ -3,13 +3,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { createWorker } from 'tesseract.js';
-import { config } from '../config.js';
-import { DEVICE_TYPES } from '../devices/deviceTypes.js';
-import { findCandidates } from './match.js';
+import { config } from '../../src/config.js';
+import { DEVICE_TYPES } from '../../src/devices/deviceTypes.js';
+import { findCandidates } from '../../src/extraction/match.js';
 import { cropWhiteLabel, cropYellowLabel, prepareForOcr } from './preprocess.js';
 
-// İkinci okuyucu: Tesseract (tesseract.js, WASM). Görsel modelin yerine geçmez, okuduğunu doğrular
-// (score.js). Alan çıkarmaz; ham metni döner, alan eşleştirmesi match.js'tedir.
+// Ölçüm aracı, sunucunun kod yolu değil: tesseract.js ile okuma (scripts/ocr-trial.js --engine tesseract).
+// Saha fotoğraflarında desene uyan ama yanlış bir ID No okudu; bu yüzden yedek okuyucu olarak da
+// bağlanmaz — kendinden emin yanılan bir yedek, hiç yedek olmamasından kötüdür. Sunucunun ikinci
+// okuyucusu ocr-service/ (PaddleOCR) üzerinden çalışır (src/extraction/ocrService.js).
 // Dil verisi ilk kullanımda indirilir ve server/.cache/tesseract altında saklanır.
 const CACHE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.cache/tesseract');
 

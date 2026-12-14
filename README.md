@@ -4,14 +4,16 @@
 
 - `server/` — backend
 - `web/` — frontend
+- `ocr-service/` — ikinci okuyucu: PaddleOCR + FastAPI (Python), isteğe bağlı
 - `reference/` — referans dokümanlar ve örnek dosyalar
 
 ## Kapsam (bu sürüm)
 
 - **Görselden otomatik okuma yalnızca kesici (`circuit_breaker`) ve pano etiketi (`panel_label`) için yapılır.**
   Akım trafosu, gerilim trafosu ve röle/sayaç alan tanımlarını korur; değerleri operatör elle girer.
-- Okuma bir görsel dil modeliyle (Gemini) yapılır. **OCR (Tesseract vb.) bu sürümde yok:** saha fotoğrafları
-  1200×1600, etiketler küçük ve bazen dönük; OCR kırpma ve döndürme ön işlemesi gerektirir, kapsam dışıdır.
+- Okuma bir görsel dil modeliyle (Gemini) yapılır. **İkinci okuyucu olarak OCR (PaddleOCR) isteğe bağlı
+  açılabilir:** görsel modelin okuduğunu bağımsız olarak doğrular, skoru yükseltir ya da çelişkide düşürür; görsel
+  model okuyamadığında öneri verir. Kapalıyken uygulama yalnızca görsel modelle çalışır (bkz. "İkinci okuyucu").
 - Okunan her değer operatör onayından geçer; düşük skorlu değer kendiliğinden kaydedilmez.
 
 ## Server
@@ -62,8 +64,10 @@ npm test               # MSSQL gerekir; geçici lv_panel_qc_test veritabanı kul
 | `GEMINI_API_KEY` | — | Yoksa okuma yapılmaz; yükleme yine başarılıdır, alanlar elle girilir |
 | `GEMINI_MODEL` | — | Ör. Gemini'nin görsel destekleyen bir modeli; yoksa okuma yapılmaz |
 | `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Testler sahte sunucuya yönlendirir |
-| `GEMINI_TIMEOUT_MS` | `30000` | |
+| `GEMINI_TIMEOUT_MS` | `120000` | Ölçülen başarılı okumalar 19–122 sn sürdü. 503 ve zaman aşımında bir kez yeniden denenir |
 | `GEMINI_MAX_SIDE_PX` | `2048` | Modele giden görselin uzun kenarı (saha fotoğrafları küçültülmez) |
+| `OCR_URL` | — | İkinci okuyucunun adresi, ör. `http://localhost:8001`. Yoksa OCR yapılmaz |
+| `OCR_TIMEOUT_MS` | `60000` | |
 
 Varsayılanlar `server/src/config.js` içindedir; `.env`'e yalnızca değiştirmek istediklerinizi yazın.
 
@@ -78,7 +82,7 @@ Varsayılanlar `server/src/config.js` içindedir; `.env`'e yalnızca değiştirm
 | `devices` | Onaylanmış cihazlar; aynı cihazın fotoğrafları `mergeKey` (ID No / seri no) ile tek kayıtta birleşir; tür + `mergeKey` benzersiz |
 | `device_fields` | Cihazın onaylanmış alan değerleri ve her değerin geldiği görsel (cihaz + key benzersiz) |
 | `images` | Yüklenen görseller: sipariş/pano/cihaz, yüz, dosya, orijinal dosya bilgisi ve yolu, sha256, kalite metrikleri |
-| `image_fields` | Görselden okunan alanlar (key / value / confidence / score / not) ve operatör onayı (durum, düzeltilen değer, kim, ne zaman). `confidence` modelin ham 0–1 değeridir, API'den dönmez |
+| `image_fields` | Görselden okunan alanlar (key / value / confidence / score / not) ve operatör onayı (durum, düzeltilen değer, kim, ne zaman). `confidence` modelin ham 0–1 değeridir, `ocrValue` OCR'nin o alan için okuduğu (denetim için); ikisi de API'den dönmez |
 
 Şema değişikliği akışı (EF Core'daki `Add-Migration` / `Update-Database` karşılığı):
 
@@ -179,19 +183,24 @@ Pano etiketi görsellerinde `labelMismatches` etiketten okunan sipariş/pano no 
 
 ### Görselden alan okuma (`src/extraction/`)
 
-Yükleme isteğinin içinde, kayıt yazıldıktan sonra senkron çalışır. **Okuma yüklemeyi hiçbir zaman başarısız
+Yükleme isteğinin içinde, kayıt yazıldıktan sonra senkron çalışır. Görsel model ve (açıksa) OCR paralel okur
+(`Promise.allSettled`): biri başarısız olsa diğerinin sonucu kullanılır. **Okuma yüklemeyi hiçbir zaman başarısız
 yapmaz:** model hata verir, zaman aşımına uğrar ya da anahtar tanımlı değilse görsel `uploaded` kalır, cevaptaki
 `extraction.error` sebebi söyler (`VISION_NOT_CONFIGURED`, `VISION_TIMEOUT`, `VISION_REQUEST_FAILED`,
 `VISION_INVALID_RESPONSE`) ve operatör değerleri elle girer. Başarılıysa alanlar yazılır, durum `extracted` olur.
+Görsel model başarısız ama OCR öneri bulduysa durum yine `extracted` olur ve `extraction.error` görsel modelin
+hatasını söyler. 503 ve zaman aşımı bir kez yeniden denenir; kota (429) gibi hatalar denenmez.
 
 | Dosya | Görev |
 |---|---|
 | `preprocess.js` | Orijinal dosya (WebP değil): EXIF yönü + istek için küçültme. Başka işlem yok. |
 | `vision.js` | Modelle konuşan tek dosya. Gemini REST (SDK yok), `temperature: 0`, her değeri nullable cevap şeması. |
+| `ocrService.js` | OCR servisiyle konuşan tek dosya. Hiç hata fırlatmaz; servis yoksa ya da kapalıysa sonuç "okunmadı"dır. |
+| `match.js` | OCR metninde alan desenine uyan değerleri bulur ve karşılaştırır: boşluk yok sayılır, bulanık eşleşmenin izin verdiği uzaklık değerin uzunluğuyla büyür (`5000A` ≠ `1000A`). |
 | `prompt.js` | İstemi ve şemayı `deviceTypes.js` alan tanımlarından üretir. Türetilen alanlar (`derivedFrom`) istenmez. |
 | `parsers.js` | Yazım normalizasyonu (boşluk, büyük harf, `Z=`) ve `parseYellowLabel()`: `-QA1 -LBB01` → tag `QA1`, designation `LBB01`. |
-| `score.js` | Skor ve not. |
-| `extract.js` | Akış: hazırla → oku → normalize et → türet → skorla. |
+| `score.js` | Skor ve not; OCR karşılaştırması (`compareWithOcr`). |
+| `extract.js` | Akış: hazırla → görsel model ve OCR paralel oku → normalize et → türet → OCR ile karşılaştır → skorla. |
 
 Kesicide modelden `yellowLabel`, `idNo`, `ratedCurrent`, `productCode`, `productOptions` istenir; `tag` ve
 `designation` sarı etiketten türetilir. Pano etiketinde tüm alanlar istenir.
@@ -204,7 +213,11 @@ Kesicide modelden `yellowLabel`, `idNo`, `ratedCurrent`, `productCode`, `product
 | Modelin kendi güveni > 0.8 | +25 |
 | Değer veritabanında kayıtlı bir değerle aynı (kesicide panonun kesicileri — PL veya önceki onaylar; pano etiketinde kayıtlı sipariş/pano ve panonun LOT / pano sıra / tipik bilgisi) | +15 |
 | Fotoğraf kabul edildi ama parlaklık/netlik sınırda (`QUALITY_LOW_*`) | −15 |
+| OCR aynı değeri okudu (yalnızca `ocr: true` alanlar: `idNo`, `productCode`, `ratedCurrent`) | +30 |
+| OCR desene uyan **farklı** bir değer okudu | skor en fazla 45, not "OCR farklı okudu: {model} / {OCR}" |
 
+Görsel model bir alanı okuyamadı ve OCR o alanın desenine uyan tek bir değer bulduysa değer öneri olarak doldurulur:
+skor 40, not "Yalnızca OCR okudu — doğrula". OCR'nin bir şey bulamaması ya da çalışmaması hiçbir zaman ceza değildir.
 Okunamayan değer 0 alır. `note` en önemli sebebi tek satırda söyler (ör. "Format beklenen desene uymuyor: OE/ + 12
 rakam"). Arayüz yalnızca `score` ve `note`'u görür.
 
@@ -234,12 +247,66 @@ sağlar (kalite 90'da kazanç yok). WebP yalnızca saklama/görüntüleme içind
 ### Orijinal dosya ve görsel durumu
 
 Yüklenen dosya ayrıca hiç dönüştürülmeden `uploads/originals/<id>.jpg|png` olarak saklanır; yolu
-`images.originalPath`'te, içerik özeti `images.sha256`'da tutulur. OCR bu dosyayı okumalıdır: saha fotoğrafları
+`images.originalPath`'te, içerik özeti `images.sha256`'da tutulur. Görsel model ve OCR bu dosyayı okur: saha fotoğrafları
 WhatsApp'tan geçip zaten bir kez sıkışmıştır, WebP ikinci bir kayıplı sıkıştırmadır ve O/0 gibi ayrımları zorlaştırır.
 Orijinal dosya EXIF'i (GPS dahil) korur ve API'den sunulmaz. Veritabanına yazılamayan kaydın iki dosyası da silinir.
 
 `images.status` (veritabanında CHECK kısıtlı): `uploaded` → `extracted` (alanlar okundu, onay bekliyor) →
 `reviewed` (onaylandı, cihaz kaydına yazıldı). Onay bekleyenler kuyruğu ve arayüzdeki rozet buna dayanır.
+
+## İkinci okuyucu (OCR)
+
+`ocr-service/` PaddleOCR'yi tek bir HTTP ucu arkasında çalıştırır (`POST /ocr` → `{ lines: [{ text, confidence, box }] }`,
+`GET /health`). Metin bölgesini kendisi bulur ve sayfa/satır yönünü düzeltir; fotoğraf kırpılmadan gönderilir.
+Alan eşleştirmesi Node'dadır (`src/extraction/match.js`). Sunucu `OCR_URL` tanımlıysa servisi kullanır; tanımlı
+değilse ya da servis kapalıysa davranış yalnızca görsel modelle olan davranıştır.
+
+**Docker** (hedef platform linux/amd64, şirket sunucusu):
+
+```bash
+docker compose --profile ocr up -d   # veritabanı + OCR; "docker compose up" yalnızca veritabanını başlatır
+# server/.env → OCR_URL=http://localhost:8001
+```
+
+İmaj modelleri derleme sırasında indirip içine gömer; konteyner ağ erişimi olmadan açılır.
+
+> **Durum:** Dockerfile linux/amd64 (şirket sunucusu) hedefler ve **henüz bir amd64 makinede doğrulanmadı.**
+> Apple Silicon'da derlenemiyor: amd64 emülasyonu altında paket kurulumu tamamlanıyor, ancak model yüklenirken
+> paddlepaddle "Illegal instruction" (exit 132) ile duruyor; emülatör paketin kullandığı işlemci komutlarını (AVX)
+> desteklemiyor. Servisin kendisi ve tüm ölçümler yerel Python venv'de (aşağıda) doğrulandı.
+
+**Yerel Python** (geliştirme; Python 3.12 — paddlepaddle 3.14'ü henüz desteklemiyor):
+
+```bash
+cd ocr-service
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=True .venv/bin/uvicorn app:app --port 8001
+```
+
+İlk açılışta modeller `~/.paddlex/` altına indirilir (~30 sn), sonraki açılışlar birkaç saniyedir.
+
+**Ölçüm** (`server/scripts/ocr-measurement.md`, araç `server/scripts/ocr-trial.js`): 27 saha fotoğrafında, yalnızca
+karede görünen alanlar puanlanarak:
+
+| Alan | Beklenen | Birebir | Desene uyan yanlış okuma |
+|---|---|---|---|
+| productCode (3WA / MLFB) | 7 | 5/7 (%71) | 0 |
+| idNo | 15 | 12/15 (%80) | 0 |
+| ratedCurrent (In) | 11 | 10/11 (%91) | 0 |
+| yellowLabel | 14 | 0/14 (%0) | 0 |
+
+Süre ortanca 9,2 sn, en çok 15,7 sn (Apple Silicon CPU, yerel venv).
+
+**Sarı etiket OCR sinyali vermez:** küçük bir etikette iki kısa satırdır ve çoğu zaman kesicinin anahtarları önüne
+düşer; OCR genelde yalnızca bir satırı (`-QA1`) okur. Kısmi okuma uyuşma gibi görüneceği için alan ölçülür ama skora
+sinyal vermez. Sinyal veren alanlar `deviceTypes.js`'te `ocr: true` ile işaretlidir ve yalnızca ölçülüp doğrulanmış
+alanlardır; `productOptions` ve pano etiketi alanları henüz ölçülmedi.
+
+**tesseract.js ile karşılaştırma:** önce saf JavaScript (tesseract.js) denendi; aynı 5 etiketli karede en iyi hâli
+productCode 1/5, idNo 2/5 birebir, ortanca 25 sn — PaddleOCR aynı karelerde 5/5 ve 5/5, 9,5 sn. tesseract.js'te sorun
+tespitti: etiket kesicinin açık gri gövdesine yapışık, renk taramasıyla ayrılamıyor. Bir karede desene uyan ama
+yanlış bir ID No okudu (iki rakamı farklı, biçimi geçerli); kendinden emin yanılan bir yedek hiç yedek olmamasından
+kötü olduğu için yedek okuyucu olarak da bağlanmadı. Kodu ölçüm aracı olarak `server/scripts/tesseract/` altında.
 
 ## Web
 
@@ -284,30 +351,10 @@ API farklı bir adresteyse: `API_URL=http://host:port npm run dev`.
 
 ## Yol haritası
 
-- **İkinci okuyucu (OCR) — ölçüldü, yükleme akışına bağlanmadı.** Skor çok sinyalli tasarlandı
-  (`src/extraction/score.js`): ikinci bir okuyucu "iki okuma aynı / farklı" sinyali olarak girecek. tesseract.js ile
-  saf JavaScript bir hat yazıldı (`src/extraction/preprocess.js` etiket kırpma, `ocr.js` ayar taraması,
-  `match.js` desen ve uzunluğa göre ölçeklenen bulanık eşleşme) ve `scripts/ocr-trial.js` ile saha fotoğraflarında
-  ölçüldü (ayrıntılı sonuç `scripts/ocr-trial-results.csv`; kurum içi değerler içerdiği için git dışında). Bağlama eşiği, beklenen değeri bilinen 5 fotoğrafın 3'ünde birebir
-  okumaydı; geçilemedi:
-
-  | Alan | Birebir | Birebir + bulanık | Yanlış aday | Süre (ortanca / en çok) |
-  |---|---|---|---|---|
-  | productCode (3WA) | 1/5 | 1/5 | 0 | 25 sn / 33 sn |
-  | idNo | 2/5 | 3/5 | 1 | |
-
-  Neden başarısız:
-  - **Tespit.** Etiket, kesicinin açık gri gövdesine yapışık; ikisi de "parlak ve renksiz" testini geçip tek bağlı
-    bileşen oluşturur. Bileşen eleme kuralları (dolgu > 0,75, alan %2–25, koyu piksel %3–35) gövdeyi doğru eler ama
-    etiketi de onunla birlikte eler: 27 fotoğrafın 25'inde kesit bulunamadı, tüm kare okundu. Renk eşiğini
-    sıkılaştırmak çözmez (`max > 215` birleşik kalır, `max > 230` etiketin kendisini böler; ışık eşit değil).
-  - **Tanıma ölçeğe çok duyarlı.** Doğru kesitte bile tek bir ayar her etikete uymuyor (biri 1000 px, diğeri 800 px'te
-    okunuyor); sayfa bölütleme × eşik × genişlik × yön taraması 30 sn sınırına takılıyor.
-  - **Yanlış ama desene uyan okuma.** Bir fotoğrafta `OE/261011600047` → `OE/267077600047` okundu. Bağlansaydı doğru
-    bir görsel model değerini "OCR farklı okudu" diye 45'e düşürürdü.
-
-  Doğru çözüm: metin bölgesini kendisi bulan (detection) bir OCR motoru ve tanımlı bir saha çekim prosedürü (etiket
-  düz karşıdan, kareyi dolduracak yakınlıkta, yan etiket ve ön yüz ayrı fotoğraf). Proje kısıtı gereği motor
-  tesseract.js'te kaldı; detection yapan motor (ör. PaddleOCR) bu kısıt yeniden değerlendirilirse ölçülecek aday.
-  Aynı script ve doğruluk dosyası (`scripts/ocr-ground-truth.json`, git dışında) yeni motorla tekrar çalıştırılır.
-- Akım trafosu, gerilim trafosu ve röle/sayaç için okuma.
+- Akım trafosu, gerilim trafosu ve röle/sayaç için okuma. PaddleOCR trafo etiketlerini (90° dönük) de okuyor
+  (`Ratio 5000/1 A`, `S.N…`); bu alanlar ölçülüp `ocr: true` ile işaretlenebilir.
+- OCR sinyali için `productOptions` ve pano etiketi alanlarının ölçümü (sette pano etiketi fotoğrafı yok).
+- Okumayı yükleme isteğinden ayırıp arka plana almak: görsel model 120 sn'ye kadar sürebiliyor, yeniden denemeyle
+  daha fazla; operatör beklemeden sonraki fotoğrafa geçebilmeli. Okunamayan görsel için "yeniden oku".
+- Saha çekim prosedürü: etiket düz karşıdan ve kareyi dolduracak yakınlıkta, yan etiket ve ön yüz ayrı fotoğraf.
+  Zor karelerin (küçük, bulanık) asıl çözümü budur.

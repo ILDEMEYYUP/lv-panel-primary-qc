@@ -29,6 +29,14 @@ await new Promise((resolve) => modelStub.listen(0, resolve));
 process.env.GEMINI_BASE_URL = `http://localhost:${modelStub.address().port}/v1beta`;
 process.env.GEMINI_API_KEY = 'test-key';
 process.env.GEMINI_MODEL = 'test-model';
+
+// OCR servisi de sahte bir HTTP sunucusudur. Varsayılan cevap 503: OCR başarısızken okuma testleri
+// OCR'siz sonuçlarla birebir aynı kalmalıdır (OCR'nin yokluğu hiçbir zaman ceza değildir).
+const failingOcr = (req, res) => res.writeHead(503).end();
+let respondOcr = failingOcr;
+const ocrStub = http.createServer((req, res) => req.resume().on('end', () => respondOcr(req, res)));
+await new Promise((resolve) => ocrStub.listen(0, resolve));
+process.env.OCR_URL = `http://localhost:${ocrStub.address().port}`;
 const { createApp } = await import('../src/app.js');
 const { dataSource } = await import('../src/db/dataSource.js');
 const { dropDatabase, ensureDatabase } = await import('../src/db/admin.js');
@@ -66,6 +74,7 @@ async function register(orderNo, panelNos) {
 after(async () => {
   server?.close();
   modelStub.close();
+  ocrStub.close();
   if (dataSource.isInitialized) await dataSource.destroy();
   await dropDatabase(process.env.DB_NAME);
   await fs.rm(uploadDir, { recursive: true, force: true });
@@ -442,5 +451,79 @@ describe('Field extraction', () => {
       ).json();
       assert.deepEqual(body.labelMismatches, []);
     });
+  });
+});
+
+describe('Second reader (OCR)', () => {
+  const answer = (fields) => (req, res) =>
+    res
+      .writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(fields) }] } }] }));
+  const ocrLines = (...texts) => (req, res) =>
+    res
+      .writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ lines: texts.map((text) => ({ text, confidence: 0.99, box: [0, 0, 1, 1] })), elapsedMs: 1 }));
+  const read = (value, confidence = 0.95) => ({ value, confidence });
+  const vision = {
+    yellowLabel: read('-QA1 -LBB01'),
+    idNo: read('OE/260603600069'),
+    ratedCurrent: read('5000A', 0.6),
+    productCode: read(null, 0),
+    productOptions: read(null, 0),
+  };
+  const fieldOf = (body, key) => body.fields.find((f) => f.key === key);
+  const ocrValueOf = async (id, key) =>
+    (await dataSource.query('SELECT ocrValue FROM image_fields WHERE imageId = @0 AND [key] = @1', [id, key]))[0].ocrValue;
+
+  after(() => {
+    respondModel = failingModel;
+    respondOcr = failingOcr;
+  });
+
+  it('adds 30 where OCR read the same value, whatever its spacing, and keeps what it read', async () => {
+    respondModel = answer(vision);
+    respondOcr = ocrLines('ID-No.', 'OE/ 260603600069', 'In max 5000 A', '-QA1', '-LBB01');
+    const body = await (await upload({ bytes: await makeImage.goodJpeg() })).json();
+    assert.equal(fieldOf(body, 'idNo').score, 100);
+    assert.deepEqual([fieldOf(body, 'ratedCurrent').score, fieldOf(body, 'ratedCurrent').note], [90, null]);
+    // The yellow label is measured but gives no signal: partial reads would look like agreement.
+    assert.equal(fieldOf(body, 'yellowLabel').score, 85);
+    assert.equal(await ocrValueOf(body.id, 'idNo'), 'OE/260603600069');
+    assert.equal(await ocrValueOf(body.id, 'yellowLabel'), null);
+    assert.ok(body.fields.every((f) => !('ocrValue' in f)));
+  });
+
+  it('caps at 45 where OCR read a different pattern-valid value', async () => {
+    respondModel = answer(vision);
+    respondOcr = ocrLines('OE/260603600060', '1000A');
+    const body = await (await upload({ bytes: await makeImage.goodJpeg() })).json();
+    assert.deepEqual(
+      [fieldOf(body, 'idNo').score, fieldOf(body, 'idNo').note],
+      [45, 'OCR farklı okudu: OE/260603600069 / OE/260603600060'],
+    );
+    assert.equal(fieldOf(body, 'ratedCurrent').note, 'OCR farklı okudu: 5000A / 1000A');
+  });
+
+  it('fills a suggestion from OCR when the vision model fails, and still says why', async () => {
+    respondModel = failingModel;
+    respondOcr = ocrLines('3WA1110-3AE02-0AA0', 'Z=D80 F40', 'OE/260000000143');
+    const res = await upload({ bytes: await makeImage.goodJpeg() });
+    assert.equal(res.status, 201);
+    const body = await res.json();
+    assert.equal(body.status, 'extracted');
+    assert.deepEqual([body.extraction.status, body.extraction.error.code], ['extracted', 'VISION_REQUEST_FAILED']);
+    assert.deepEqual(
+      [fieldOf(body, 'idNo').value, fieldOf(body, 'idNo').score, fieldOf(body, 'idNo').note],
+      ['OE/260000000143', 40, 'Yalnızca OCR okudu — doğrula'],
+    );
+    assert.equal(fieldOf(body, 'productCode').value, '3WA1110-3AE02-0AA0');
+    assert.deepEqual([fieldOf(body, 'yellowLabel').value, fieldOf(body, 'productOptions').value], [null, null]);
+  });
+
+  it('keeps the upload and the old failure when both readers fail', async () => {
+    respondModel = failingModel;
+    respondOcr = failingOcr;
+    const body = await (await upload({ bytes: await makeImage.goodJpeg() })).json();
+    assert.deepEqual([body.status, body.extraction.status, body.extraction.error.code], ['uploaded', 'failed', 'VISION_REQUEST_FAILED']);
   });
 });
