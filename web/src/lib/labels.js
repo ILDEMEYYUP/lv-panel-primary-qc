@@ -53,6 +53,16 @@ export function fieldExample(deviceType, key) {
   return FIELD_EXAMPLES[deviceType]?.[key];
 }
 
+// Order numbers are 7024 followed by 6 digits; the server checks the same rule.
+const ORDER_NO_PATTERN = /^7024\d{6}$/;
+const ORDER_NO_FORMAT = 'Sipariş no 7024 ile başlayan 10 rakam olmalı (ör. 7024064429)';
+
+// The message to show under an order number input, or null when it is valid.
+export function orderNoError(value) {
+  if (!value) return 'Sipariş no gerekli';
+  return ORDER_NO_PATTERN.test(value) ? null : ORDER_NO_FORMAT;
+}
+
 // API errors in Turkish. Upload rejections are phrased as what went wrong and what to do about it;
 // anything unmapped falls back to the server's message.
 const UPLOAD_ERRORS = {
@@ -70,6 +80,9 @@ const UPLOAD_ERRORS = {
   DEVICE_TYPE_MISMATCH: 'Fotoğraf başka bir cihaz türüyle yüklenmiş',
   IMAGE_HAS_NO_PANEL: 'Panosuz yüklenen fotoğraf cihaza kaydedilemez',
   NOT_A_DEVICE: 'Pano etiketi bir cihaz değil; cihaz olarak kaydedilemez',
+  INVALID_ORDER_NO: ORDER_NO_FORMAT,
+  ORDER_EXISTS: 'Bu sipariş no zaten kayıtlı',
+  PANEL_EXISTS: 'Bu pano no bu siparişte zaten kayıtlı',
 };
 
 // Messages shown under the field the server rejected.
@@ -78,13 +91,20 @@ const MERGE_KEY_FORMATS = {
   serialNumber: 'Biçim hatalı — boşluksuz 4–50 harf veya rakam; arada / - . olabilir',
 };
 
+const FIELD_ERRORS = {
+  FIELD_REQUIRED: 'Gerekli',
+  FIELD_TOO_LONG: 'Değer çok uzun',
+  INVALID_ORDER_NO: ORDER_NO_FORMAT,
+  ORDER_EXISTS: 'Bu sipariş no zaten kayıtlı',
+  PANEL_EXISTS: 'Bu pano no bu siparişte zaten kayıtlı',
+};
+
 export function fieldErrorText(err) {
   const field = err.body?.field;
   if (!field) return null;
   if (err.code === 'MERGE_KEY_REQUIRED') return `${fieldLabel(field)} gerekli — cihaz bu numarayla kaydedilir`;
   if (err.code === 'INVALID_MERGE_KEY') return MERGE_KEY_FORMATS[field] ?? 'Biçim hatalı';
-  if (err.code === 'FIELD_TOO_LONG') return 'Değer çok uzun';
-  return err.message;
+  return FIELD_ERRORS[err.code] ?? err.message;
 }
 
 // Why a photo could not be read automatically. The upload itself succeeded; values are typed by hand.
@@ -99,7 +119,11 @@ export function extractionErrorText(error) {
   return EXTRACTION_ERRORS[error?.code] ?? 'fotoğraf okunamadı';
 }
 
+// Not-found answers carry the numbers, so the operator sees which one is wrong.
 export function errorText(err) {
+  const { orderNo, panelNo } = err.body ?? {};
+  if (err.code === 'ORDER_NOT_FOUND' && orderNo) return `Sipariş ${orderNo} kayıtlı değil`;
+  if (err.code === 'PANEL_NOT_FOUND' && panelNo) return `Sipariş ${orderNo} içinde pano ${panelNo} kayıtlı değil`;
   return UPLOAD_ERRORS[err.code] ?? err.message;
 }
 

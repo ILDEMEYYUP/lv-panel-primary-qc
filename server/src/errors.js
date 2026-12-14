@@ -15,3 +15,16 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 export function isUuid(value) {
   return typeof value === 'string' && UUID_PATTERN.test(value);
 }
+
+// Sipariş numaraları 7024 ile başlayan 10 rakamdır (proje dokümanı §3.1, ör. 7024064429).
+const ORDER_NO_PATTERN = /^7024\d{6}$/;
+
+export function isOrderNo(value) {
+  return typeof value === 'string' && ORDER_NO_PATTERN.test(value);
+}
+
+const UNIQUE_VIOLATION = new Set([2601, 2627]);
+
+export function isUniqueViolation(err) {
+  return UNIQUE_VIOLATION.has(err.number ?? err.driverError?.number);
+}

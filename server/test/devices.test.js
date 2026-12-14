@@ -27,6 +27,14 @@ before(async () => {
   server = createApp().listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   baseUrl = `http://localhost:${server.address().port}/api`;
+
+  // Yükleme yalnızca kayıtlı sipariş/panoya yapılır.
+  const post = (url, body) =>
+    fetch(`${baseUrl}${url}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await post('/orders', { orderNo: '7024000001', customer: 'TEST', cubicleType: 'S8 SIVACON' })).status, 201);
+  for (const panelNo of ['5', '11']) {
+    assert.equal((await post('/orders/7024000001/panels', { panelNo })).status, 201);
+  }
 });
 
 after(async () => {
@@ -237,5 +245,83 @@ describe('POST /api/devices/commit — merge key and validation', () => {
     assert.deepEqual(results.map((r) => r.status), [200, 200]);
     assert.deepEqual(results.map((r) => r.body.created).sort(), [false, true]);
     assert.equal(await deviceCount(ID), 1);
+  });
+});
+
+describe('POST /api/devices/commit — resolving conflicts', () => {
+  const ID = 'OE/260603600500';
+  const fields = { idNo: ID, ratedCurrent: '2500A', productCode: '3WA1225-4FE02-0AA0' };
+  let second;
+
+  before(async () => {
+    const first = await upload();
+    await commit({
+      imageId: first.id,
+      deviceType: 'circuit_breaker',
+      fields: { idNo: ID, ratedCurrent: '1000A', productCode: '3WA1110-4AE02-0AA0' },
+    });
+  });
+
+  it('keeps the recorded value by default and when resolved as existing', async () => {
+    second = await upload();
+    const { status, body } = await commit({
+      imageId: second.id,
+      deviceType: 'circuit_breaker',
+      fields,
+      resolveConflicts: { productCode: 'existing' },
+    });
+    assert.equal(status, 200);
+    assert.deepEqual(body.overwritten, []);
+    assert.deepEqual(body.conflicts.map((c) => c.key), ['ratedCurrent', 'productCode']);
+    assert.equal(valueOf(body.device, 'ratedCurrent'), '1000A');
+  });
+
+  it('writes the incoming value when the same request comes back resolved as incoming', async () => {
+    const { status, body } = await commit({
+      imageId: second.id,
+      deviceType: 'circuit_breaker',
+      fields,
+      resolveConflicts: { ratedCurrent: 'incoming' },
+    });
+    assert.equal(status, 200);
+    assert.deepEqual(body.overwritten, ['ratedCurrent']);
+    assert.deepEqual(body.conflicts, [{ key: 'productCode', existing: '3WA1110-4AE02-0AA0', incoming: '3WA1225-4FE02-0AA0' }]);
+    assert.equal(valueOf(body.device, 'ratedCurrent'), '2500A');
+    assert.equal(body.device.fields.find((f) => f.key === 'ratedCurrent').sourceImageId, second.id);
+    assert.equal(valueOf(body.device, 'productCode'), '3WA1110-4AE02-0AA0');
+    assert.equal(await deviceCount(ID), 1);
+  });
+
+  it('does not reopen a reviewed image without a resolution or for another device', async () => {
+    const again = await commit({ imageId: second.id, deviceType: 'circuit_breaker', fields });
+    assert.deepEqual([again.status, again.body.error.code], [409, 'IMAGE_ALREADY_REVIEWED']);
+
+    const otherId = 'OE/260603600501';
+    const other = await commit({
+      imageId: second.id,
+      deviceType: 'circuit_breaker',
+      fields: { ...fields, idNo: otherId },
+      resolveConflicts: { ratedCurrent: 'incoming' },
+    });
+    assert.deepEqual([other.status, other.body.error.code], [409, 'IMAGE_ALREADY_REVIEWED']);
+    assert.equal(await deviceCount(otherId), 0);
+  });
+
+  it('rejects an invalid resolution and says which field', async () => {
+    const image = await upload();
+    const bad = await commit({
+      imageId: image.id,
+      deviceType: 'circuit_breaker',
+      fields: { idNo: ID },
+      resolveConflicts: { ratedCurrent: 'both' },
+    });
+    assert.deepEqual([bad.status, bad.body.error.code, bad.body.field], [400, 'INVALID_RESOLUTION', 'ratedCurrent']);
+    const unknown = await commit({
+      imageId: image.id,
+      deviceType: 'circuit_breaker',
+      fields: { idNo: ID },
+      resolveConflicts: { ratio: 'incoming' },
+    });
+    assert.deepEqual([unknown.status, unknown.body.error.code], [400, 'UNKNOWN_FIELD']);
   });
 });

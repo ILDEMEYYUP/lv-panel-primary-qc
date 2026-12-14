@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { HttpError } from '../errors.js';
+import { HttpError, isOrderNo } from '../errors.js';
 import * as deviceRepository from '../repositories/deviceRepository.js';
 import * as imageRepository from '../repositories/imageRepository.js';
 import * as orderRepository from '../repositories/orderRepository.js';
@@ -14,6 +14,26 @@ router.get('/orders', async (req, res) => {
   res.json(await orderRepository.listOrders({ q }));
 });
 
+// Yeni sipariş: numara, rapor başlığındaki müşteri ve pano tipi zorunlu; kontrol eden sonradan da girilebilir.
+router.post('/orders', async (req, res) => {
+  const body = req.body ?? {};
+  const orderNo = text(body, 'orderNo', { max: 50, required: true });
+  if (!isOrderNo(orderNo)) {
+    throw new HttpError(400, 'INVALID_ORDER_NO', 'orderNo must be 7024 followed by 6 digits.', { field: 'orderNo' });
+  }
+  const values = {
+    orderNo,
+    customer: text(body, 'customer', { max: 200, required: true }),
+    cubicleType: text(body, 'cubicleType', { max: 100, required: true }),
+    controlledBy: text(body, 'controlledBy', { max: 100 }),
+  };
+  const order = await orderRepository.createOrder(values);
+  if (!order) {
+    throw new HttpError(409, 'ORDER_EXISTS', `Order ${orderNo} is already registered.`, { field: 'orderNo', orderNo });
+  }
+  res.status(201).json(order);
+});
+
 router.get('/orders/:orderNo', async (req, res) => {
   res.json(await findOrderOrThrow(req.params.orderNo));
 });
@@ -21,6 +41,22 @@ router.get('/orders/:orderNo', async (req, res) => {
 router.get('/orders/:orderNo/panels', async (req, res) => {
   await findOrderOrThrow(req.params.orderNo);
   res.json(await orderRepository.listPanels(req.params.orderNo));
+});
+
+router.post('/orders/:orderNo/panels', async (req, res) => {
+  const { orderNo } = req.params;
+  const { order } = await orderRepository.findUploadTarget(orderNo, null);
+  if (!order) throw new HttpError(404, 'ORDER_NOT_FOUND', `Order ${orderNo} is not registered.`, { orderNo });
+  const panelNo = text(req.body ?? {}, 'panelNo', { max: 50, required: true });
+  const panel = await orderRepository.createPanel(order.id, orderNo, panelNo);
+  if (!panel) {
+    throw new HttpError(409, 'PANEL_EXISTS', `Panel ${panelNo} is already registered in order ${orderNo}.`, {
+      field: 'panelNo',
+      orderNo,
+      panelNo,
+    });
+  }
+  res.status(201).json(panel);
 });
 
 router.get('/orders/:orderNo/panels/:panelNo', async (req, res) => {
@@ -40,12 +76,31 @@ router.get('/orders/:orderNo/panels/:panelNo/devices', async (req, res) => {
 
 async function findOrderOrThrow(orderNo) {
   const order = await orderRepository.findOrder(orderNo);
-  if (!order) throw new HttpError(404, 'ORDER_NOT_FOUND', `Order ${orderNo} not found.`);
+  if (!order) throw new HttpError(404, 'ORDER_NOT_FOUND', `Order ${orderNo} is not registered.`, { orderNo });
   return order;
 }
 
 async function findPanelOrThrow({ orderNo, panelNo }) {
   const panel = await orderRepository.findPanel(orderNo, panelNo);
-  if (!panel) throw new HttpError(404, 'PANEL_NOT_FOUND', `Panel ${panelNo} of order ${orderNo} not found.`);
+  if (!panel) {
+    throw new HttpError(404, 'PANEL_NOT_FOUND', `Panel ${panelNo} is not registered in order ${orderNo}.`, {
+      orderNo,
+      panelNo,
+    });
+  }
   return panel;
+}
+
+// Gövdedeki metin alanı: kırpılır, boş metin "yok" sayılır. Hata cevabı alanı söyler (form altında gösterilir).
+function text(body, key, { max, required = false }) {
+  const raw = body[key];
+  if (raw != null && typeof raw !== 'string') {
+    throw new HttpError(400, 'INVALID_FIELD_VALUE', `${key} must be a string.`, { field: key });
+  }
+  const value = raw?.trim() || null;
+  if (!value && required) throw new HttpError(400, 'FIELD_REQUIRED', `${key} is required.`, { field: key });
+  if (value && value.length > max) {
+    throw new HttpError(400, 'FIELD_TOO_LONG', `${key} must be at most ${max} characters.`, { field: key });
+  }
+  return value;
 }

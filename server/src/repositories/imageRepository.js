@@ -2,27 +2,19 @@ import { dataSource } from '../db/dataSource.js';
 import { In } from 'typeorm';
 import { IMAGE_STATUS, Image, PENDING_STATUSES } from '../db/entities/Image.js';
 import { ImageField } from '../db/entities/ImageField.js';
-import { Order } from '../db/entities/Order.js';
-import { Panel } from '../db/entities/Panel.js';
 import { DEVICE_TYPES } from '../devices/deviceTypes.js';
 
-const UNIQUE_VIOLATION = new Set([2601, 2627]);
-
-// Sipariş/pano bulunur ya da oluşturulur, görsel ve alanları tek transaction'da yazılır.
-export async function create({ orderNo, panelNo, fields, ...image }) {
-  const id = await dataSource.transaction(async (manager) => {
-    const order = orderNo ? await findOrCreate(manager, Order, { orderNo }) : null;
-    const panel = order && panelNo ? await findOrCreate(manager, Panel, { orderId: order.id, panelNo }) : null;
-
-    await manager.getRepository(Image).save({
+// Görsel ve alanları tek transaction'da yazılır. Sipariş ve pano önceden kayıtlıdır (routes/images.js).
+export async function create({ orderId, panelId, fields, ...image }) {
+  await dataSource.transaction((manager) =>
+    manager.getRepository(Image).save({
       ...image,
-      orderId: order?.id ?? null,
-      panelId: panel?.id ?? null,
+      orderId,
+      panelId,
       fields: fields.map(({ key, value, confidence, score, note }) => ({ key, value, confidence, score, note })),
-    });
-    return image.id;
-  });
-  return findById(id);
+    }),
+  );
+  return findById(image.id);
 }
 
 // Görselden okunan değerler yüklemede açılan alan satırlarına yazılır ve görsel onay beklemeye geçer.
@@ -67,20 +59,6 @@ export async function listPending({ limit }) {
 
 export function countPending() {
   return dataSource.getRepository(Image).countBy({ status: In(PENDING_STATUSES) });
-}
-
-// Aynı sipariş/pano için eşzamanlı iki yüklemede ikisi de insert'e girebilir;
-// unique kısıtına takılan taraf kaydı tekrar okur.
-async function findOrCreate(manager, entity, where) {
-  const repo = manager.getRepository(entity);
-  const existing = await repo.findOneBy(where);
-  if (existing) return existing;
-  try {
-    return await repo.save(where);
-  } catch (err) {
-    if (UNIQUE_VIOLATION.has(err.number ?? err.driverError?.number)) return repo.findOneByOrFail(where);
-    throw err;
-  }
 }
 
 function toSummary(image) {

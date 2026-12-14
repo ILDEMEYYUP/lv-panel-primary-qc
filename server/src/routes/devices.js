@@ -9,10 +9,10 @@ export const router = Router();
 // Operatör onayı: görseldeki değerleri cihaz kaydına yazar. Çelişen alanlar hata değil bilgidir,
 // istek yine 200 döner. "Atla" için uç yoktur: atlanan görsel kuyrukta kalır.
 router.post('/devices/commit', async (req, res) => {
-  const { deviceId, created, moved, filled, conflicts } = await commitDevice(req.body);
+  const { deviceId, created, moved, filled, overwritten, conflicts } = await commitDevice(req.body);
   // Cihaz transaction kapandıktan sonra okunur (transaction içindeki kilit başka bağlantıyı bekletir).
   const device = await deviceRepository.findById(deviceId);
-  res.json({ device, created, moved, filled, conflicts });
+  res.json({ device, created, moved, filled, overwritten: overwritten.map((o) => o.key), conflicts });
 });
 
 router.get('/devices/:id', async (req, res) => {

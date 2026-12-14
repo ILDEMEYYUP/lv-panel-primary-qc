@@ -2,10 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { IMAGE_STATUS } from '../db/entities/Image.js';
 import { emptyFields, isDeviceType, listDeviceTypes } from '../devices/deviceTypes.js';
-import { HttpError, isUuid } from '../errors.js';
+import { HttpError, isOrderNo, isUuid } from '../errors.js';
 import { extractImage } from '../extraction/extract.js';
 import { singleImage } from '../middleware/upload.js';
 import * as imageRepository from '../repositories/imageRepository.js';
+import * as orderRepository from '../repositories/orderRepository.js';
 import { convertToWebp } from '../services/imageConverter.js';
 import { assertImageQuality } from '../services/imageQuality.js';
 import { deleteImageFile, imageFilePath, saveImageFile, saveOriginalFile } from '../services/imageStore.js';
@@ -17,8 +18,9 @@ router.get('/device-types', (req, res) => {
 });
 
 // multipart/form-data: image (dosya), deviceType (zorunlu), orderNo, panelNo (opsiyonel).
-// Kayıttan sonra alanlar görselden okunur (extraction/). Okuma yüklemeyi asla başarısız yapmaz:
-// başarısızsa görsel "uploaded" kalır ve cevaptaki extraction sebebi söyler.
+// Sipariş ve pano önceden kayıtlı olmalıdır; yükleme kayıt açmaz (yanlış yazılmış bir numara sessizce
+// yeni sipariş oluşturmasın). Kayıttan sonra alanlar görselden okunur (extraction/). Okuma yüklemeyi
+// asla başarısız yapmaz: başarısızsa görsel "uploaded" kalır ve cevaptaki extraction sebebi söyler.
 router.post('/images', singleImage('image'), async (req, res) => {
   const { deviceType } = req.body;
   if (!isDeviceType(deviceType)) {
@@ -29,6 +31,19 @@ router.post('/images', singleImage('image'), async (req, res) => {
   const panelNo = req.body.panelNo?.trim() || null;
   if (panelNo && !orderNo) {
     throw new HttpError(400, 'ORDER_NO_REQUIRED', 'A panel number cannot be recorded without an order number.');
+  }
+  if (orderNo && !isOrderNo(orderNo)) {
+    throw new HttpError(400, 'INVALID_ORDER_NO', 'orderNo must be 7024 followed by 6 digits.', { field: 'orderNo' });
+  }
+  const { order, panel } = await orderRepository.findUploadTarget(orderNo, panelNo);
+  if (orderNo && !order) {
+    throw new HttpError(404, 'ORDER_NOT_FOUND', `Order ${orderNo} is not registered.`, { orderNo });
+  }
+  if (panelNo && !panel) {
+    throw new HttpError(404, 'PANEL_NOT_FOUND', `Panel ${panelNo} is not registered in order ${orderNo}.`, {
+      orderNo,
+      panelNo,
+    });
   }
 
   // Karanlık, bulanık vb. görseller diske yazılmadan ve modele gitmeden burada reddedilir.
@@ -50,8 +65,8 @@ router.post('/images', singleImage('image'), async (req, res) => {
 
     record = await imageRepository.create({
       id,
-      orderNo,
-      panelNo,
+      orderId: order?.id ?? null,
+      panelId: panel?.id ?? null,
       deviceType,
       status: IMAGE_STATUS.UPLOADED,
       fileName,

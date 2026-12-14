@@ -11,9 +11,9 @@ import {
 import { iconReportText, iconSearch } from '@siemens/ix-icons/icons';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { getOrder, listPanels } from '../api/orders.js';
+import { createPanel, getOrder, listPanels } from '../api/orders.js';
 import { ProgressPill } from '../components/ProgressPill.jsx';
-import { errorText } from '../lib/labels.js';
+import { errorText, fieldErrorText } from '../lib/labels.js';
 import { panelPath, reportPath } from '../lib/routes.js';
 
 // The panels of one order; choosing a panel opens its workspace.
@@ -74,7 +74,7 @@ export function OrderPage() {
         <IxEmptyState
           icon={iconSearch}
           header="Sipariş bulunamadı"
-          description={`${orderNo} numaralı sipariş kayıtlı değil. İlk fotoğraf yüklendiğinde oluşturulur.`}
+          description={`Sipariş ${orderNo} kayıtlı değil. Siparişler ekranındaki "Yeni sipariş" ile eklenir.`}
         />
       ) : panels === null ? (
         !error && (
@@ -84,7 +84,12 @@ export function OrderPage() {
         )
       ) : (
         <>
-          <div className="table-wrap">
+          {panels.length === 0 && (
+            <IxTypography textColor="secondary" className="empty-text">
+              Bu siparişte henüz pano yok. Panoları aşağıdan PL sırasıyla ekle.
+            </IxTypography>
+          )}
+          <div className="table-wrap" hidden={panels.length === 0}>
             <table className="data-table">
               <thead>
                 <tr>
@@ -115,31 +120,61 @@ export function OrderPage() {
               </tbody>
             </table>
           </div>
-          <NewPanelForm onOpen={(panelNo) => navigate(panelPath({ orderNo, panelNo }))} />
+          <NewPanelForm orderNo={orderNo} onCreated={(panel) => setPanels((current) => [...current, panel])} />
         </>
       )}
     </IxContent>
   );
 }
 
-function NewPanelForm({ onOpen }) {
+// Panels are added one after another in PL order; each new one goes to the end of the report.
+function NewPanelForm({ orderNo, onCreated }) {
   const [panelNo, setPanelNo] = useState('');
+  const [fieldError, setFieldError] = useState(null);
+  const [error, setError] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
   const panel = panelNo.trim();
+
+  async function submit(event) {
+    event.preventDefault();
+    if (!panel) return;
+    setSubmitting(true);
+    setFieldError(null);
+    setError(null);
+    try {
+      onCreated(await createPanel(orderNo, panel));
+      setPanelNo('');
+    } catch (err) {
+      const text = fieldErrorText(err);
+      if (text) setFieldError(text);
+      else setError(`Pano eklenemedi: ${errorText(err)}`);
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   return (
     <section className="card open-panel">
-      <IxTypography format="h5">Listede olmayan bir pano</IxTypography>
-      <form
-        className="open-panel-form"
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (panel) onOpen(panel);
-        }}
-      >
-        <IxInput label="Pano no" value={panelNo} onValueChange={(e) => setPanelNo(e.detail)} />
-        <IxButton type="submit" variant="secondary" disabled={!panel}>
-          Çalışma alanını aç
+      <IxTypography format="h5">Pano ekle</IxTypography>
+      {error && (
+        <IxMessageBar type="danger" onClosedChange={() => setError(null)}>
+          {error}
+        </IxMessageBar>
+      )}
+      <form className="open-panel-form" noValidate onSubmit={submit}>
+        <IxInput
+          label="Pano no"
+          placeholder="ör. 11 veya 15.MA001"
+          value={panelNo}
+          className={fieldError ? 'ix-invalid' : undefined}
+          invalidText={fieldError}
+          onValueChange={(e) => {
+            setPanelNo(e.detail);
+            setFieldError(null);
+          }}
+        />
+        <IxButton type="submit" variant="secondary" disabled={!panel} loading={submitting}>
+          Pano ekle
         </IxButton>
       </form>
     </section>

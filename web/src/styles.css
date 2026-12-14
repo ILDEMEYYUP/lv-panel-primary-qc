@@ -340,6 +340,15 @@ button.photo-row:focus-visible {
   padding-inline-start: 1.25rem;
 }
 
+.conflict-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  margin-top: 0.25rem;
+}
+
 .conflicts code {
   font: var(--si-sys-typography-code);
 }

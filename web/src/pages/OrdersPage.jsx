@@ -7,13 +7,15 @@ import {
   IxSpinner,
   IxTypography,
 } from '@siemens/ix-react';
+import { iconPlus } from '@siemens/ix-icons/icons';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { isAbort } from '../api/client.js';
-import { listOrders } from '../api/orders.js';
+import { createOrder, listOrders } from '../api/orders.js';
 import { ProgressPill } from '../components/ProgressPill.jsx';
-import { errorText } from '../lib/labels.js';
+import { errorText, fieldErrorText, orderNoError } from '../lib/labels.js';
 import { orderPath, panelPath } from '../lib/routes.js';
+import { loadReviewer } from '../lib/storage.js';
 
 const SEARCH_DEBOUNCE_MS = 250;
 
@@ -23,6 +25,7 @@ export function OrdersPage() {
   const [orders, setOrders] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [creating, setCreating] = useState(false);
 
   // Search runs on the server, debounced; a newer search cancels the one still in flight.
   useEffect(() => {
@@ -54,12 +57,22 @@ export function OrdersPage() {
           value={q}
           onValueChange={(e) => setQ(e.detail)}
         />
+        <IxButton icon={iconPlus} disabled={creating} onClick={() => setCreating(true)}>
+          Yeni sipariş
+        </IxButton>
       </IxContentHeader>
 
       {error && (
         <IxMessageBar type="danger" className="page-message" onClosedChange={() => setError(null)}>
           {error}
         </IxMessageBar>
+      )}
+
+      {creating && (
+        <NewOrderForm
+          onCreated={(order) => navigate(orderPath(order.orderNo))}
+          onCancel={() => setCreating(false)}
+        />
       )}
 
       {orders === null ? (
@@ -110,34 +123,110 @@ export function OrdersPage() {
   );
 }
 
-// An order that is not in the list yet starts with its first upload; the operator opens its
-// panel by the numbers on the label.
+// A new order with its report header. Its panels are added on the order page afterwards.
+// The same rules are checked here first and again by the server; a server rejection names the field.
+function NewOrderForm({ onCreated, onCancel }) {
+  const [values, setValues] = useState({ orderNo: '', customer: '', cubicleType: '', controlledBy: loadReviewer() });
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [error, setError] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  function validate(trimmed) {
+    const errors = {};
+    const orderNo = orderNoError(trimmed.orderNo);
+    if (orderNo) errors.orderNo = orderNo;
+    if (!trimmed.customer) errors.customer = 'Müşteri gerekli';
+    if (!trimmed.cubicleType) errors.cubicleType = 'Pano tipi gerekli';
+    return errors;
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    const trimmed = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim()]));
+    const errors = validate(trimmed);
+    setFieldErrors(errors);
+    setError(null);
+    if (Object.keys(errors).length > 0) return;
+
+    setSubmitting(true);
+    try {
+      onCreated(await createOrder(trimmed));
+    } catch (err) {
+      const text = fieldErrorText(err);
+      if (text) setFieldErrors({ [err.body.field]: text });
+      else setError(`Sipariş kaydedilemedi: ${errorText(err)}`);
+      setSubmitting(false);
+    }
+  }
+
+  const input = (key, label, props = {}) => (
+    <IxInput
+      label={label}
+      value={values[key]}
+      className={fieldErrors[key] ? 'ix-invalid' : undefined}
+      invalidText={fieldErrors[key]}
+      onValueChange={(e) => setValues((current) => ({ ...current, [key]: e.detail }))}
+      {...props}
+    />
+  );
+
+  return (
+    <section className="card open-panel page-message">
+      <IxTypography format="h5">Yeni sipariş</IxTypography>
+      <IxTypography format="body-sm" textColor="secondary">
+        Müşteri ve pano tipi rapor başlığına yazılır. Panolar sipariş kaydedildikten sonra sipariş sayfasından eklenir.
+      </IxTypography>
+      {error && (
+        <IxMessageBar type="danger" onClosedChange={() => setError(null)}>
+          {error}
+        </IxMessageBar>
+      )}
+      <form className="open-panel-form" onSubmit={submit} noValidate>
+        {input('orderNo', 'Sipariş no', { required: true, placeholder: '7024064429' })}
+        {input('customer', 'Müşteri', { required: true })}
+        {input('cubicleType', 'Pano tipi', { required: true, placeholder: 'S8 SIVACON' })}
+        {input('controlledBy', 'Kontrol eden')}
+        <span className="message-actions">
+          <IxButton type="submit" loading={submitting}>
+            Kaydet
+          </IxButton>
+          <IxButton variant="tertiary" disabled={submitting} onClick={onCancel}>
+            Vazgeç
+          </IxButton>
+        </span>
+      </form>
+    </section>
+  );
+}
+
+// A registered panel that is not in the list (e.g. another order) is opened by the numbers on its label.
 function OpenPanelForm({ onOpen }) {
   const [orderNo, setOrderNo] = useState('');
   const [panelNo, setPanelNo] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const order = orderNo.trim();
   const panel = panelNo.trim();
+  const orderError = orderNoError(order);
 
   function submit(event) {
     event.preventDefault();
     setSubmitted(true);
-    if (order && panel) onOpen({ orderNo: order, panelNo: panel });
+    if (!orderError && panel) onOpen({ orderNo: order, panelNo: panel });
   }
 
   return (
     <section className="card open-panel">
-      <IxTypography format="h5">Listede olmayan bir pano</IxTypography>
+      <IxTypography format="h5">Pano etiketinden aç</IxTypography>
       <IxTypography format="body-sm" textColor="secondary">
-        Pano etiketindeki sipariş ve pano numarasını gir. Sipariş ve pano ilk fotoğraf yüklendiğinde kaydedilir.
+        Pano etiketindeki sipariş ve pano numarasını gir. Kayıtlı olmayan sipariş önce "Yeni sipariş" ile eklenir.
       </IxTypography>
       <form className="open-panel-form" onSubmit={submit} noValidate>
         <IxInput
           label="Sipariş no"
           value={orderNo}
           required
-          className={submitted && !order ? 'ix-invalid' : undefined}
-          invalidText="Sipariş no gerekli"
+          className={submitted && orderError ? 'ix-invalid' : undefined}
+          invalidText={orderError}
           onValueChange={(e) => setOrderNo(e.detail)}
         />
         <IxInput

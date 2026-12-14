@@ -96,24 +96,38 @@ npm run migration:revert    # son migration'ı geri al
 |---|---|---|
 | GET | `/api/health` | Sağlık kontrolü (veritabanı dahil) |
 | GET | `/api/device-types` | Cihaz türleri ve okunacak alanlar |
-| POST | `/api/images` | Görsel yükleme (multipart/form-data) |
+| POST | `/api/images` | Görsel yükleme (multipart/form-data). Sipariş ve pano kayıtlı olmalı (aşağıya bakın) |
 | GET | `/api/images/:id` | Yüklenen görselin kaydı |
 | GET | `/api/images/:id/file` | Görselin kendisi |
 | GET | `/api/images/pending?limit=` | Onay bekleyen görseller (`uploaded`/`extracted`), tüm siparişler, en yeni üstte (varsayılan 100, en fazla 500) |
 | GET | `/api/images/pending/count` | Onay bekleyen görsel sayısı |
 | GET | `/api/orders?q=` | Siparişler; `q` sipariş no / müşteride arar. Pano, cihaz, bekleyen sayıları ve durum ile |
+| POST | `/api/orders` | Yeni sipariş: `{ orderNo, customer, cubicleType, controlledBy? }`. `201`; kayıtlıysa `409 ORDER_EXISTS` |
 | GET | `/api/orders/:orderNo` | Tek sipariş (aynı alanlar) |
 | GET | `/api/orders/:orderNo/panels` | Siparişin panoları, PL sırasıyla; sayımlar ve durum ile |
+| POST | `/api/orders/:orderNo/panels` | Pano ekleme: `{ panelNo }`, rapor sırasının sonuna. `201`; siparişte varsa `409 PANEL_EXISTS` |
 | GET | `/api/orders/:orderNo/panels/:panelNo` | Tek pano ve sipariş başlık bilgisi |
 | GET | `/api/orders/:orderNo/panels/:panelNo/images` | Panonun görselleri, alanlarıyla, en yeni üstte |
 | GET | `/api/orders/:orderNo/panels/:panelNo/devices` | Panonun cihazları (tag / designation / yellowLabel + alanlar) |
 | GET | `/api/devices/:id` | Tek cihaz, pano ve sipariş no ile |
 | POST | `/api/devices/commit` | Operatör onayı: görselin değerlerini cihaz kaydına yazar (aşağıya bakın) |
 
+### Sipariş ve pano kaydı
+
+Sipariş ve pano yalnızca açıkça oluşturulur: `POST /api/orders`, `POST /api/orders/:orderNo/panels` ya da
+`npm run db:seed`. **Yükleme kayıt açmaz**; yanlış yazılmış bir numara sessizce yeni sipariş oluşturmasın diye:
+
+- Sipariş no `7024` + 6 rakam olmalı, değilse `400 INVALID_ORDER_NO` (`field: "orderNo"`).
+- Kayıtlı olmayan sipariş `404 ORDER_NOT_FOUND`, siparişte olmayan pano `404 PANEL_NOT_FOUND`. Cevapta `orderNo` /
+  `panelNo` döner; arayüz "Sipariş 7024064492 kayıtlı değil" diye gösterir. Dosya diske yazılmaz.
+- Siparişte müşteri ve pano tipi (rapor başlığı) zorunlu, kontrol eden opsiyonel. Eksik alan `400 FIELD_REQUIRED`,
+  uzun değer `400 FIELD_TOO_LONG`; ikisinde de cevapta `field` vardır.
+
 ### Onay ve cihaz kaydı (`POST /api/devices/commit`)
 
 ```json
 { "imageId": "…", "deviceType": "circuit_breaker", "reviewedBy": "E. İldem", "confirmMove": false,
+  "resolveConflicts": { "ratedCurrent": "incoming" },
   "fields": { "yellowLabel": "-QA1 -LBB01", "tag": "QA1", "designation": "LBB01", "idNo": "OE/260603600069",
               "ratedCurrent": "5000A", "productCode": "3WA1350-5FE61-1AA4", "productOptions": "Z B40 D80 F40 R30" } }
 ```
@@ -129,10 +143,14 @@ Tek transaction içinde:
 3. `tag` / `designation` / `yellowLabel` cihazın kolonlarına, diğerleri `device_fields`'e yazılır. Her değer için:
    kayıtta yoksa yazılır (`filled`), aynıysa dokunulmaz, farklıysa **yazılmaz** ve `conflicts`'te döner
    (`{ key, existing, incoming }`). Çelişki hata değil bilgidir: istek yine `200` döner. Boş değer bir şey silmez.
+   Çelişki kararı alan başına `resolveConflicts` ile verilir: `existing` (varsayılan) kayıtlıyı tutar, `incoming`
+   gelen değeri yazar (`overwritten`, değerin kaynağı bu görsel olur, üzerine yazma loglanır).
 4. Görselin her alanına operatör kararı yazılır: okunanı aynen onayladıysa `approved`, değiştirdiyse `corrected`,
    ayrıca `reviewedValue`, `reviewedBy`, `reviewedAt`. Görsel cihaza bağlanır ve `status = reviewed` olur.
 
-Cevap: `{ device, created, moved, filled, conflicts }`. Aynı görsel ikinci kez onaylanamaz (`409 IMAGE_ALREADY_REVIEWED`).
+Cevap: `{ device, created, moved, filled, overwritten, conflicts }`. Aynı görsel ikinci kez onaylanamaz
+(`409 IMAGE_ALREADY_REVIEWED`); tek istisna, çelişki görüldükten sonra aynı isteğin en az bir alanı `incoming` olarak
+tekrar gönderilmesidir ("Yeniyi yaz"). Bu yalnızca görselin bağlı olduğu cihaz için geçerlidir.
 "Atla" için uç yoktur: arayüz sonraki fotoğrafa geçer, görsel kuyrukta kalır. Aynı cihaz için eşzamanlı iki onay
 `UPDLOCK, HOLDLOCK` ile sıraya girer ve tek kayıt oluşur.
 
@@ -239,9 +257,9 @@ API farklı bir adresteyse: `API_URL=http://host:port npm run dev`.
 
 | Ekran | Yol | Durum |
 |---|---|---|
-| Siparişler | `/orders` | Sunucu tarafı arama (250 ms), pano/cihaz sayıları ve durum. Listede olmayan pano sipariş/pano no ile açılır. |
-| Sipariş | `/orders/:orderNo` | Panolar PL sırasıyla, cihaz/fotoğraf sayısı ve durum; satır çalışma alanını açar. |
-| Pano çalışma alanı | `/orders/:orderNo/panels/:panelNo` | Fotoğraflar API'den; `?image=<id>` o fotoğrafı seçili açar. Cihaz türü seçimi, çoklu yükleme, alan düzenleme. |
+| Siparişler | `/orders` | Sunucu tarafı arama (250 ms), pano/cihaz sayıları ve durum. "Yeni sipariş" formu (sipariş no, müşteri, pano tipi, kontrol eden); kayıttan sonra sipariş sayfası açılır. Kayıtlı pano etiketteki numaralarla açılır. |
+| Sipariş | `/orders/:orderNo` | Panolar PL sırasıyla, cihaz/fotoğraf sayısı ve durum; satır çalışma alanını açar. "Pano ekle" panoyu listenin sonuna ekler. |
+| Pano çalışma alanı | `/orders/:orderNo/panels/:panelNo` | Fotoğraflar API'den; `?image=<id>` o fotoğrafı seçili açar. Cihaz türü seçimi, çoklu yükleme, alan düzenleme. Kayıtlı olmayan pano "Pano bulunamadı" gösterir, yükleme yapılamaz. |
 | Onay bekleyenler | `/pending` | Tüm siparişlerde bekleyen fotoğraflar, en yeni üstte; satır panoyu o fotoğraf seçili açar. Menüde sayı rozeti. |
 | Rapor | `/orders/:orderNo/report` | API yok, boş durum gösterir. |
 
@@ -256,7 +274,8 @@ API farklı bir adresteyse: `API_URL=http://host:port npm run dev`.
   elle girilir. Diğer türler okunmaz.
 - Pano etiketinden okunan sipariş/pano no seçili panodan farklıysa uyarı çıkar: "Etiketteki panoyu aç" veya
   "Seçili pano doğru".
-- "Onayla ve kaydet" değerleri cihaz kaydına yazar; çelişen alanlar yazılmaz, mesajda listelenir. Başka panoda kayıtlı
+- "Onayla ve kaydet" değerleri cihaz kaydına yazar; çelişen alanlar yazılmaz, mesajda listelenir. Her çelişki
+  satırında "Kayıtlıyı tut" (istek atmaz) ve "Yeniyi yaz" (aynı onay `resolveConflicts` ile) vardır. Başka panoda kayıtlı
   cihaz için uyarı ve "Bu panoya taşı" butonu çıkar. Onaydan sonra sıradaki bekleyen fotoğrafa geçilir.
   "Atla" sunucuya gitmez, sonraki fotoğrafa geçer. Son alanda Enter onaylar.
 - Gönderilen değerler input'ların o anki içeriğinden okunur (barkod okuyucu gibi hızlı girişte son karakterler

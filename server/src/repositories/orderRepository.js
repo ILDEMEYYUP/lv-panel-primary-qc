@@ -1,5 +1,41 @@
 import { dataSource } from '../db/dataSource.js';
 import { PENDING_STATUSES } from '../db/entities/Image.js';
+import { Order } from '../db/entities/Order.js';
+import { Panel } from '../db/entities/Panel.js';
+import { isUniqueViolation } from '../errors.js';
+
+// Sipariş ve pano yalnızca açıkça oluşturulur (aşağıdaki create* ya da seed); yükleme kayıt açmaz.
+// Eşzamanlı iki oluşturmada unique kısıtına takılan taraf null alır, çağıran 409 döner.
+export async function createOrder({ orderNo, customer, cubicleType, controlledBy }) {
+  try {
+    await dataSource.getRepository(Order).insert({ orderNo, customer, cubicleType, controlledBy });
+  } catch (err) {
+    if (isUniqueViolation(err)) return null;
+    throw err;
+  }
+  return findOrder(orderNo);
+}
+
+// Sonradan eklenen pano rapordaki sıranın sonuna yazılır.
+export async function createPanel(orderId, orderNo, panelNo) {
+  const [{ next }] = await dataSource.query('SELECT ISNULL(MAX(position), 0) + 1 AS next FROM panels WHERE orderId = @0', [
+    orderId,
+  ]);
+  try {
+    await dataSource.getRepository(Panel).insert({ orderId, panelNo, position: next });
+  } catch (err) {
+    if (isUniqueViolation(err)) return null;
+    throw err;
+  }
+  return findPanel(orderNo, panelNo);
+}
+
+// Yüklemenin bağlanacağı kayıtlar: { order, panel }, bulunamayan null.
+export async function findUploadTarget(orderNo, panelNo) {
+  const order = orderNo ? await dataSource.getRepository(Order).findOneBy({ orderNo }) : null;
+  const panel = order && panelNo ? await dataSource.getRepository(Panel).findOneBy({ orderId: order.id, panelNo }) : null;
+  return { order, panel };
+}
 
 // Sipariş ve pano listeleri sayımlarıyla birlikte tek sorguda okunur (N+1 yok):
 // cihaz/görsel sayıları önce pano bazında, sonra sipariş bazında toplanır.

@@ -30,6 +30,11 @@ before(async () => {
   server = createApp().listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   baseUrl = `http://localhost:${server.address().port}/api`;
+
+  for (const [orderNo, panelNos] of [['7024000002', ['1']], ['7024000003', ['1', '2']]]) {
+    assert.equal((await post('/orders', { orderNo, customer: 'TEST', cubicleType: 'S8 SIVACON' })).status, 201);
+    for (const panelNo of panelNos) assert.equal((await post(`/orders/${orderNo}/panels`, { panelNo })).status, 201);
+  }
 });
 
 after(async () => {
@@ -41,6 +46,15 @@ after(async () => {
 
 async function get(urlPath) {
   const res = await fetch(`${baseUrl}${urlPath}`);
+  return { status: res.status, body: await res.json() };
+}
+
+async function post(urlPath, body) {
+  const res = await fetch(`${baseUrl}${urlPath}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
   return { status: res.status, body: await res.json() };
 }
 
@@ -94,7 +108,7 @@ describe('GET /api/orders', () => {
 
   it('searches order number and customer, treating % and _ literally', async () => {
     assert.deepEqual((await get('/orders?q=demo-msb')).body.map((o) => o.orderNo), ['7024000001']);
-    assert.deepEqual((await get('/orders?q=24000')).body.map((o) => o.orderNo), ['7024000001']);
+    assert.deepEqual((await get('/orders?q=4000001')).body.map((o) => o.orderNo), ['7024000001']);
     assert.deepEqual((await get('/orders?q=%25')).body, []);
     assert.deepEqual((await get('/orders?q=DEMO_MSB')).body, []);
   });
@@ -203,5 +217,65 @@ describe('GET /api/images/pending', () => {
     assert.equal((await get('/images/pending?limit=1')).body.length, 1);
     assert.equal((await get('/images/pending?limit=0')).body.error.code, 'INVALID_LIMIT');
     assert.equal((await get('/images/pending?limit=abc')).status, 400);
+  });
+});
+
+describe('POST /api/orders', () => {
+  const order = { orderNo: '7024064430', customer: 'GVX25-TEST', cubicleType: 'S8 SIVACON', controlledBy: 'E. İldem' };
+
+  it('registers an order with its report header', async () => {
+    const { status, body } = await post('/orders', { ...order, customer: '  GVX25-TEST  ' });
+    assert.equal(status, 201);
+    assert.deepEqual(
+      [body.orderNo, body.customer, body.cubicleType, body.controlledBy, body.panelCount, body.status],
+      ['7024064430', 'GVX25-TEST', 'S8 SIVACON', 'E. İldem', 0, 'not_started'],
+    );
+    assert.equal((await get('/orders/7024064430')).status, 200);
+  });
+
+  it('refuses a number that is already registered', async () => {
+    const { status, body } = await post('/orders', order);
+    assert.equal(status, 409);
+    assert.deepEqual([body.error.code, body.field], ['ORDER_EXISTS', 'orderNo']);
+  });
+
+  it('checks the order number format and the required fields, saying which field', async () => {
+    for (const orderNo of ['702406443', '8024064431', '7024-06443']) {
+      const { status, body } = await post('/orders', { ...order, orderNo });
+      assert.equal(status, 400);
+      assert.deepEqual([body.error.code, body.field], ['INVALID_ORDER_NO', 'orderNo']);
+    }
+    const noCustomer = await post('/orders', { ...order, orderNo: '7024064431', customer: ' ' });
+    assert.deepEqual([noCustomer.status, noCustomer.body.error.code, noCustomer.body.field], [400, 'FIELD_REQUIRED', 'customer']);
+    const noType = await post('/orders', { ...order, orderNo: '7024064431', cubicleType: undefined });
+    assert.deepEqual([noType.body.error.code, noType.body.field], ['FIELD_REQUIRED', 'cubicleType']);
+    const tooLong = await post('/orders', { ...order, orderNo: '7024064431', controlledBy: 'x'.repeat(101) });
+    assert.deepEqual([tooLong.body.error.code, tooLong.body.field], ['FIELD_TOO_LONG', 'controlledBy']);
+    assert.equal((await get('/orders/7024064431')).status, 404);
+  });
+});
+
+describe('POST /api/orders/:orderNo/panels', () => {
+  it('adds a panel after the PL panels', async () => {
+    const { status, body } = await post('/orders/7024000001/panels', { panelNo: ' 16 ' });
+    assert.equal(status, 201);
+    assert.deepEqual([body.panelNo, body.status, body.order.customer], ['16', 'not_started', 'DEMO-MSB01']);
+    const panels = (await get('/orders/7024000001/panels')).body;
+    assert.equal(panels.at(-1).panelNo, '16');
+    assert.equal(panels.at(-1).position, 17);
+  });
+
+  it('refuses a panel number already in the order, but allows it in another order', async () => {
+    const { status, body } = await post('/orders/7024000001/panels', { panelNo: '16' });
+    assert.equal(status, 409);
+    assert.deepEqual([body.error.code, body.field], ['PANEL_EXISTS', 'panelNo']);
+    assert.equal((await post('/orders/7024000002/panels', { panelNo: '16' })).status, 201);
+  });
+
+  it('answers 404 for an unknown order and 400 without a panel number', async () => {
+    const missing = await post('/orders/7024099999/panels', { panelNo: '1' });
+    assert.deepEqual([missing.status, missing.body.error.code, missing.body.orderNo], [404, 'ORDER_NOT_FOUND', '7024099999']);
+    const empty = await post('/orders/7024000001/panels', {});
+    assert.deepEqual([empty.status, empty.body.error.code, empty.body.field], [400, 'FIELD_REQUIRED', 'panelNo']);
   });
 });

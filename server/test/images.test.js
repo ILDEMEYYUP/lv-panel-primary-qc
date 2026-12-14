@@ -49,7 +49,19 @@ before(async () => {
   await new Promise((resolve) => server.once('listening', resolve));
   origin = `http://localhost:${server.address().port}`;
   baseUrl = `${origin}/api`;
+
+  // Yükleme yalnızca kayıtlı sipariş/panoya yapılır.
+  await register('7024068125', ['10']);
+  await register('7024000001', ['3']);
+  await register('7024000002', ['5', '6']);
 });
+
+async function register(orderNo, panelNos) {
+  const post = (url, body) =>
+    fetch(`${baseUrl}${url}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await post('/orders', { orderNo, customer: 'TEST', cubicleType: 'S8 SIVACON' })).status, 201);
+  for (const panelNo of panelNos) assert.equal((await post(`/orders/${orderNo}/panels`, { panelNo })).status, 201);
+}
 
 after(async () => {
   server?.close();
@@ -180,7 +192,7 @@ describe('Database record', () => {
     assert.deepEqual(await res.json(), record);
   });
 
-  it('does not duplicate the same order and panel', async () => {
+  it('attaches uploads to the registered order and panel', async () => {
     for (let i = 0; i < 3; i++) {
       await upload({ bytes: await makeImage.goodJpeg(), orderNo: '7024000002', panelNo: '5' });
     }
@@ -194,14 +206,33 @@ describe('Database record', () => {
     assert.equal(count, 4);
   });
 
-  it('does not duplicate the order on concurrent uploads', async () => {
-    const bytes = await makeImage.goodJpeg();
-    const results = await Promise.all(
-      Array.from({ length: 5 }, () => upload({ bytes, orderNo: '7024000003', panelNo: '1' })),
+  it('rejects an order that is not registered and creates nothing', async () => {
+    const filesBefore = await listFiles();
+    const res = await upload({ bytes: await makeImage.goodJpeg(), orderNo: '7024064492', panelNo: '1' });
+    assert.equal(res.status, 404);
+    const body = await res.json();
+    assert.equal(body.error.code, 'ORDER_NOT_FOUND');
+    assert.equal(body.orderNo, '7024064492');
+    assert.equal((await dataSource.query(`SELECT id FROM orders WHERE orderNo = '7024064492'`)).length, 0);
+    assert.deepEqual(await listFiles(), filesBefore);
+  });
+
+  it('rejects a panel that is not registered in the order and creates nothing', async () => {
+    const res = await upload({ bytes: await makeImage.goodJpeg(), orderNo: '7024000002', panelNo: '7' });
+    assert.equal(res.status, 404);
+    const body = await res.json();
+    assert.equal(body.error.code, 'PANEL_NOT_FOUND');
+    assert.deepEqual([body.orderNo, body.panelNo], ['7024000002', '7']);
+    const panels = await dataSource.query(
+      `SELECT p.panelNo FROM panels p JOIN orders o ON o.id = p.orderId WHERE o.orderNo = '7024000002'`,
     );
-    assert.deepEqual(results.map((r) => r.status), [201, 201, 201, 201, 201]);
-    const orders = await dataSource.query(`SELECT id FROM orders WHERE orderNo = '7024000003'`);
-    assert.equal(orders.length, 1);
+    assert.deepEqual(panels.map((p) => p.panelNo).sort(), ['5', '6']);
+  });
+
+  it('rejects an order number that is not 7024 followed by 6 digits', async () => {
+    for (const orderNo of ['702406442', '70240644290', '8024064429', '7024O64429']) {
+      await expectError(await upload({ bytes: await makeImage.goodJpeg(), orderNo }), 400, 'INVALID_ORDER_NO');
+    }
   });
 
   it('writes the device type fields to image_fields', async () => {
@@ -233,8 +264,8 @@ describe('Original file and status', () => {
 
   it('removes both files when the database write fails', async () => {
     const filesBefore = await listFiles();
-    // orderNo is nvarchar(50): a longer value passes validation but fails in SQL Server.
-    const res = await upload({ bytes: await makeImage.goodJpeg(), orderNo: '7'.repeat(60) });
+    // originalName is nvarchar(255): a longer file name passes validation but fails in SQL Server.
+    const res = await upload({ bytes: await makeImage.goodJpeg(), name: `${'a'.repeat(300)}.jpg` });
     assert.equal(res.status, 500);
     assert.deepEqual(await listFiles(), filesBefore);
   });

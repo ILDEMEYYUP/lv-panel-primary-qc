@@ -2,6 +2,7 @@ import {
   IxButton,
   IxContent,
   IxContentHeader,
+  IxEmptyState,
   IxInput,
   IxMessageBar,
   IxSelect,
@@ -10,6 +11,7 @@ import {
   IxTypography,
   IxUpload,
 } from '@siemens/ix-react';
+import { iconSearch } from '@siemens/ix-icons/icons';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { commitDevice } from '../api/devices.js';
@@ -43,6 +45,8 @@ export function WorkspacePage() {
   const [deviceTypes, setDeviceTypes] = useState([]);
   const [deviceType, setDeviceType] = useState(DEFAULT_DEVICE_TYPE);
   const [panel, setPanel] = useState(null);
+  // The order or panel is not registered: nothing can be uploaded to it.
+  const [notFound, setNotFound] = useState(null);
   const [rows, setRows] = useState(null);
   const [selectedKey, setSelectedKey] = useState(null);
   const [drafts, setDrafts] = useState({});
@@ -53,6 +57,8 @@ export function WorkspacePage() {
   const [fieldErrors, setFieldErrors] = useState({});
   // Outcome of the last approval: saved values and conflicts, or a device found in another panel.
   const [result, setResult] = useState(null);
+  // The conflict whose incoming value is being written ("Yeniyi yaz").
+  const [resolvingKey, setResolvingKey] = useState(null);
   const [moveConflict, setMoveConflict] = useState(null);
   // Photos stored but not read automatically: the operator types their values.
   const [unread, setUnread] = useState([]);
@@ -69,16 +75,16 @@ export function WorkspacePage() {
       .catch((err) => setError(`Cihaz türleri alınamadı: ${errorText(err)}`));
   }, []);
 
-  // A panel that does not exist yet (404) is a new one: it is created by its first upload.
+  // Orders and panels are registered beforehand; an unknown one (404) is shown as such, not created.
   useEffect(() => {
     let cancelled = false;
     setPanel(null);
+    setNotFound(null);
     setRows(null);
     setSelectedKey(null);
     setDrafts({});
 
-    const ifExists = (promise, fallback) => promise.catch((err) => (err.status === 404 ? fallback : Promise.reject(err)));
-    Promise.all([ifExists(getPanel(orderNo, panelNo), null), ifExists(listPanelImages(orderNo, panelNo), [])])
+    Promise.all([getPanel(orderNo, panelNo), listPanelImages(orderNo, panelNo)])
       .then(([p, images]) => {
         if (cancelled) return;
         setPanel(p);
@@ -92,7 +98,8 @@ export function WorkspacePage() {
       .catch((err) => {
         if (cancelled) return;
         setRows([]);
-        setError(`Pano alınamadı: ${errorText(err)}`);
+        if (err.status === 404) setNotFound(errorText(err));
+        else setError(`Pano alınamadı: ${errorText(err)}`);
       });
     return () => {
       cancelled = true;
@@ -231,7 +238,8 @@ export function WorkspacePage() {
       const nextRows = rows.map((r) => (r.key === row.key ? { ...r, image } : r));
       setRows(nextRows);
       setDrafts((current) => ({ ...current, [row.key]: undefined }));
-      setResult({ ...outcome, deviceType: row.image.deviceType });
+      // The request is kept: "Yeniyi yaz" sends it again for one conflicting field.
+      setResult({ ...outcome, request: { imageId: row.image.id, deviceType: row.image.deviceType, fields }, kept: [] });
       notifyPendingChanged();
       const next = nextPendingKey(nextRows, row.key);
       if (next) selectPhoto(next, { keepResult: true });
@@ -245,6 +253,38 @@ export function WorkspacePage() {
       }
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  // A conflicting value was not written. "Kayıtlıyı tut" needs no request (that is the default);
+  // "Yeniyi yaz" sends the same approval again with that field resolved as incoming.
+  function keepConflict(key) {
+    setResult((current) => ({
+      ...current,
+      kept: [...current.kept, key],
+      conflicts: current.conflicts.filter((c) => c.key !== key),
+    }));
+  }
+
+  async function overwriteConflict(key) {
+    setResolvingKey(key);
+    setError(null);
+    try {
+      const outcome = await commitDevice({
+        ...result.request,
+        reviewedBy: reviewer.trim(),
+        resolveConflicts: { [key]: 'incoming' },
+      });
+      setResult((current) => ({
+        ...current,
+        device: outcome.device,
+        overwritten: [...current.overwritten, ...outcome.overwritten],
+        conflicts: current.conflicts.filter((c) => c.key !== key),
+      }));
+    } catch (err) {
+      setError(`Yeni değer yazılamadı: ${errorText(err)}`);
+    } finally {
+      setResolvingKey(null);
     }
   }
 
@@ -265,6 +305,25 @@ export function WorkspacePage() {
       ...current,
       [draftKey]: { ...current[draftKey], [fieldKey]: value },
     }));
+  }
+
+  if (notFound) {
+    return (
+      <IxContent>
+        <IxContentHeader
+          slot="header"
+          hasBackButton
+          onBackButtonClick={() => navigate(orderPath(orderNo))}
+          headerSubtitle={`Sipariş ${orderNo}`}
+          headerTitle={`Pano ${panelNo}`}
+        />
+        <IxEmptyState
+          icon={iconSearch}
+          header="Pano bulunamadı"
+          description={`${notFound}. Fotoğraf yalnızca kayıtlı bir panoya yüklenir: siparişi "Yeni sipariş" ile, panoyu sipariş sayfasından ekle.`}
+        />
+      </IxContent>
+    );
   }
 
   return (
@@ -321,7 +380,15 @@ export function WorkspacePage() {
         </IxMessageBar>
       )}
 
-      {result && <CommitResult result={result} onClose={() => setResult(null)} />}
+      {result && (
+        <CommitResult
+          result={result}
+          resolvingKey={resolvingKey}
+          onKeep={keepConflict}
+          onOverwrite={overwriteConflict}
+          onClose={() => setResult(null)}
+        />
+      )}
 
       {unread.length > 0 && (
         <IxMessageBar type="warning" className="page-message" onClosedChange={() => setUnread([])}>
@@ -446,24 +513,44 @@ function LabelMismatch({ mismatches, onOpenRead, onKeepSelected }) {
 }
 
 // What the approval did: values written to the device, and values that disagree with what the
-// device already had. Conflicts were not written; the operator decides what to do with them.
-function CommitResult({ result, onClose }) {
-  const { device, created, moved, filled, conflicts } = result;
+// device already had. Conflicts were not written; the operator keeps the recorded value or writes
+// the new one, field by field.
+function CommitResult({ result, resolvingKey, onKeep, onOverwrite, onClose }) {
+  const { device, created, moved, filled, overwritten, kept, conflicts } = result;
+  const labels = (keys) => keys.map((key) => fieldLabel(key)).join(', ');
   const what = `${created ? 'Yeni cihaz kaydedildi' : moved ? 'Cihaz bu panoya taşındı' : 'Mevcut cihaza eklendi'}: ${device.mergeKey}`;
-  const filledText = filled.length ? ` · yazılan: ${filled.map((key) => fieldLabel(key)).join(', ')}` : ' · yeni değer yok';
+  const parts = [
+    filled.length ? `yazılan: ${labels(filled)}` : 'yeni değer yok',
+    overwritten.length > 0 && `yenisi yazılan: ${labels(overwritten)}`,
+    kept.length > 0 && `kayıtlısı tutulan: ${labels(kept)}`,
+  ].filter(Boolean);
   return (
     <IxMessageBar type={conflicts.length ? 'warning' : 'success'} className="page-message" onClosedChange={onClose}>
       <div>
-        {what}
-        {filledText}
+        {what} · {parts.join(' · ')}
       </div>
       {conflicts.length > 0 && (
         <div className="conflicts">
-          Kayıtlı değerle çelişen alanlar yazılmadı:
+          Kayıtlı değerle çelişen alanlar yazılmadı. Hangisi doğru?
           <ul>
             {conflicts.map((c) => (
-              <li key={c.key}>
-                {fieldLabel(c.key)}: kayıtlı <code>{c.existing}</code>, girilen <code>{c.incoming}</code>
+              <li key={c.key} className="conflict-row">
+                <span>
+                  {fieldLabel(c.key)}: kayıtlı <code>{c.existing}</code>, girilen <code>{c.incoming}</code>
+                </span>
+                <span className="message-actions">
+                  <IxButton variant="tertiary" disabled={resolvingKey !== null} onClick={() => onKeep(c.key)}>
+                    Kayıtlıyı tut
+                  </IxButton>
+                  <IxButton
+                    variant="secondary"
+                    loading={resolvingKey === c.key}
+                    disabled={resolvingKey !== null && resolvingKey !== c.key}
+                    onClick={() => onOverwrite(c.key)}
+                  >
+                    Yeniyi yaz
+                  </IxButton>
+                </span>
               </li>
             ))}
           </ul>

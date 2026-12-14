@@ -13,8 +13,21 @@ export function getOrder(orderNo) {
   return request(orderPath(orderNo));
 }
 
+// Orders and panels are registered explicitly; an upload never creates them.
+export function createOrder({ orderNo, customer, cubicleType, controlledBy }) {
+  return postJson('/api/orders', { orderNo, customer, cubicleType, controlledBy });
+}
+
 export function listPanels(orderNo) {
   return request(`${orderPath(orderNo)}/panels`);
+}
+
+export function createPanel(orderNo, panelNo) {
+  return postJson(`${orderPath(orderNo)}/panels`, { panelNo });
+}
+
+function postJson(path, body) {
+  return request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 }
 
 export function getPanel(orderNo, panelNo) {

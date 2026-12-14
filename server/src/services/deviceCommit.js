@@ -16,14 +16,17 @@ const MAX_REVIEWER_LENGTH = 100;
 // Tamamı tek transaction: cihaz bul/oluştur → değerleri birleştir → görselin alanlarını ve
 // durumunu güncelle. Çelişkiler sessizce çözülmez:
 //  - cihaz başka panodaysa 409 döner; operatör "taşı" derse aynı istek confirmMove ile tekrar gelir,
-//  - kayıtlı değerle çelişen alan yazılmaz, conflicts'te döner (istek yine başarılıdır).
+//  - kayıtlı değerle çelişen alan yazılmaz, conflicts'te döner (istek yine başarılıdır). Operatör
+//    "yeniyi yaz" derse aynı istek resolveConflicts: { key: 'incoming' } ile tekrar gelir; onaylanmış
+//    görsel yalnızca bu yolla ve yalnızca bağlı olduğu cihaz için yeniden gönderilebilir.
 export async function commitDevice(body) {
-  const { imageId, deviceType, values, mergeKey, confirmMove, reviewedBy } = parseRequest(body);
+  const { imageId, deviceType, values, mergeKey, confirmMove, reviewedBy, overwrite } = parseRequest(body);
 
   return dataSource.transaction(async (manager) => {
     const image = await manager.getRepository(Image).findOne({ where: { id: imageId }, relations: { fields: true } });
     if (!image) throw new HttpError(404, 'IMAGE_NOT_FOUND', 'Image not found.');
-    if (image.status === IMAGE_STATUS.REVIEWED) {
+    const resolving = image.status === IMAGE_STATUS.REVIEWED;
+    if (resolving && overwrite.size === 0) {
       throw new HttpError(409, 'IMAGE_ALREADY_REVIEWED', 'This image has already been reviewed.');
     }
     if (image.deviceType !== deviceType) {
@@ -36,11 +39,20 @@ export async function commitDevice(body) {
     const { device, created, moved } = await findOrCreateDevice(manager, {
       deviceType, mergeKey, panelId: image.panelId, confirmMove, reviewedBy,
     });
-    const { filled, conflicts } = await mergeValues(manager, device, values, imageId);
+    // Onaylanmış görsel başka bir cihaza yazılamaz (açılan/taşınan kayıt transaction ile geri alınır).
+    if (resolving && device.id !== image.deviceId) {
+      throw new HttpError(409, 'IMAGE_ALREADY_REVIEWED', 'This image has already been reviewed for another device.');
+    }
+    const { filled, overwritten, conflicts } = await mergeValues(manager, device, values, imageId, overwrite);
+    if (overwritten.length > 0) {
+      console.info(
+        `[devices] overwrote ${overwritten.map((o) => `${o.key} ${o.previous} → ${o.value}`).join(', ')} on device ${device.id} (${mergeKey}), by ${reviewedBy}`,
+      );
+    }
     await recordReview(manager, image, values, reviewedBy);
     await manager.update(Image, image.id, { deviceId: device.id, status: IMAGE_STATUS.REVIEWED });
 
-    return { deviceId: device.id, created, moved, filled, conflicts };
+    return { deviceId: device.id, created, moved, filled, overwritten, conflicts };
   });
 }
 
@@ -79,10 +91,11 @@ async function findOrCreateDevice(manager, { deviceType, mergeKey, panelId, conf
   return { device: { ...device, panelId }, created: false, moved: true };
 }
 
-// Her değer için: kayıtta yoksa yazılır (filled), aynıysa dokunulmaz, farklıysa yazılmaz (conflicts).
-// Boş gelen değer hiçbir şeyi silmez.
-async function mergeValues(manager, device, values, imageId) {
+// Her değer için: kayıtta yoksa yazılır (filled), aynıysa dokunulmaz, farklıysa yazılmaz (conflicts) —
+// operatör o alan için "yeniyi yaz" dediyse (overwrite) yazılır (overwritten). Boş gelen değer hiçbir şeyi silmez.
+async function mergeValues(manager, device, values, imageId, overwrite) {
   const filled = [];
+  const overwritten = [];
   const conflicts = [];
   const shouldWrite = (key, existing, incoming) => {
     if (incoming == null) return false;
@@ -90,7 +103,12 @@ async function mergeValues(manager, device, values, imageId) {
       filled.push(key);
       return true;
     }
-    if (existing !== incoming) conflicts.push({ key, existing, incoming });
+    if (existing === incoming) return false;
+    if (overwrite.has(key)) {
+      overwritten.push({ key, previous: existing, value: incoming });
+      return true;
+    }
+    conflicts.push({ key, existing, incoming });
     return false;
   };
 
@@ -109,7 +127,7 @@ async function mergeValues(manager, device, values, imageId) {
       await fieldRepo.save({ ...row, deviceId: device.id, key, value: incoming, sourceImageId: imageId });
     }
   }
-  return { filled, conflicts };
+  return { filled, overwritten, conflicts };
 }
 
 // Görselden okunan her alan için operatörün kararı: okunanı aynen onayladıysa approved,
@@ -134,7 +152,7 @@ async function recordReview(manager, image, values, reviewedBy) {
 }
 
 function parseRequest(body) {
-  const { imageId, deviceType, fields = {}, confirmMove = false, reviewedBy } = body ?? {};
+  const { imageId, deviceType, fields = {}, confirmMove = false, reviewedBy, resolveConflicts = {} } = body ?? {};
 
   if (!isUuid(imageId)) throw new HttpError(404, 'IMAGE_NOT_FOUND', 'Image not found.');
   if (!isDeviceType(deviceType)) throw new HttpError(400, 'INVALID_DEVICE_TYPE', 'Unknown device type.');
@@ -182,5 +200,26 @@ function parseRequest(body) {
   }
   values[keyField.key] = mergeKey;
 
-  return { imageId: imageId.toLowerCase(), deviceType, values, mergeKey, confirmMove: confirmMove === true, reviewedBy: reviewer };
+  // Çelişki kararı alan başına: 'existing' (varsayılan) kayıtlıyı tutar, 'incoming' gelen değeri yazar.
+  if (typeof resolveConflicts !== 'object' || resolveConflicts === null || Array.isArray(resolveConflicts)) {
+    throw new HttpError(400, 'INVALID_RESOLUTION', 'resolveConflicts must be an object.');
+  }
+  const overwrite = new Set();
+  for (const [key, choice] of Object.entries(resolveConflicts)) {
+    if (!known.has(key)) throw new HttpError(400, 'UNKNOWN_FIELD', `${key} is not a field of ${deviceType}.`, { field: key });
+    if (choice !== 'incoming' && choice !== 'existing') {
+      throw new HttpError(400, 'INVALID_RESOLUTION', `${key} must be resolved as 'incoming' or 'existing'.`, { field: key });
+    }
+    if (choice === 'incoming') overwrite.add(key);
+  }
+
+  return {
+    imageId: imageId.toLowerCase(),
+    deviceType,
+    values,
+    mergeKey,
+    confirmMove: confirmMove === true,
+    reviewedBy: reviewer,
+    overwrite,
+  };
 }
