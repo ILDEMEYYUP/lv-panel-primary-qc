@@ -284,7 +284,30 @@ API farklı bir adresteyse: `API_URL=http://host:port npm run dev`.
 
 ## Yol haritası
 
-- **İkinci okuyucu (OCR).** Skor çok sinyalli tasarlandı (`src/extraction/score.js`): bir OCR motoru eklendiğinde
-  "iki okuma aynı" yeni bir sinyal olur ve "OCR farklı okudu: 5000A / 500OA" gibi notlar üretilebilir. Bunun için
-  etiket bölgesini kırpma ve döndürme ön işlemesi gerekir.
+- **İkinci okuyucu (OCR) — ölçüldü, yükleme akışına bağlanmadı.** Skor çok sinyalli tasarlandı
+  (`src/extraction/score.js`): ikinci bir okuyucu "iki okuma aynı / farklı" sinyali olarak girecek. tesseract.js ile
+  saf JavaScript bir hat yazıldı (`src/extraction/preprocess.js` etiket kırpma, `ocr.js` ayar taraması,
+  `match.js` desen ve uzunluğa göre ölçeklenen bulanık eşleşme) ve `scripts/ocr-trial.js` ile saha fotoğraflarında
+  ölçüldü (ayrıntılı sonuç `scripts/ocr-trial-results.csv`; kurum içi değerler içerdiği için git dışında). Bağlama eşiği, beklenen değeri bilinen 5 fotoğrafın 3'ünde birebir
+  okumaydı; geçilemedi:
+
+  | Alan | Birebir | Birebir + bulanık | Yanlış aday | Süre (ortanca / en çok) |
+  |---|---|---|---|---|
+  | productCode (3WA) | 1/5 | 1/5 | 0 | 25 sn / 33 sn |
+  | idNo | 2/5 | 3/5 | 1 | |
+
+  Neden başarısız:
+  - **Tespit.** Etiket, kesicinin açık gri gövdesine yapışık; ikisi de "parlak ve renksiz" testini geçip tek bağlı
+    bileşen oluşturur. Bileşen eleme kuralları (dolgu > 0,75, alan %2–25, koyu piksel %3–35) gövdeyi doğru eler ama
+    etiketi de onunla birlikte eler: 27 fotoğrafın 25'inde kesit bulunamadı, tüm kare okundu. Renk eşiğini
+    sıkılaştırmak çözmez (`max > 215` birleşik kalır, `max > 230` etiketin kendisini böler; ışık eşit değil).
+  - **Tanıma ölçeğe çok duyarlı.** Doğru kesitte bile tek bir ayar her etikete uymuyor (biri 1000 px, diğeri 800 px'te
+    okunuyor); sayfa bölütleme × eşik × genişlik × yön taraması 30 sn sınırına takılıyor.
+  - **Yanlış ama desene uyan okuma.** Bir fotoğrafta `OE/261011600047` → `OE/267077600047` okundu. Bağlansaydı doğru
+    bir görsel model değerini "OCR farklı okudu" diye 45'e düşürürdü.
+
+  Doğru çözüm: metin bölgesini kendisi bulan (detection) bir OCR motoru ve tanımlı bir saha çekim prosedürü (etiket
+  düz karşıdan, kareyi dolduracak yakınlıkta, yan etiket ve ön yüz ayrı fotoğraf). Proje kısıtı gereği motor
+  tesseract.js'te kaldı; detection yapan motor (ör. PaddleOCR) bu kısıt yeniden değerlendirilirse ölçülecek aday.
+  Aynı script ve doğruluk dosyası (`scripts/ocr-ground-truth.json`, git dışında) yeni motorla tekrar çalıştırılır.
 - Akım trafosu, gerilim trafosu ve röle/sayaç için okuma.

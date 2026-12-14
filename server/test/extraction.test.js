@@ -24,6 +24,7 @@ const { normalizeValue, parseYellowLabel } = await import('../src/extraction/par
 const { buildPrompt, promptFields } = await import('../src/extraction/prompt.js');
 const { SIGNALS, isLowQuality, scoreField } = await import('../src/extraction/score.js');
 const { readFields } = await import('../src/extraction/vision.js');
+const { findCandidates, fuzzyContains, maxDistance, normalize } = await import('../src/extraction/match.js');
 
 after(() => {
   stub.closeAllConnections();
@@ -197,5 +198,37 @@ describe('readFields (Gemini REST)', () => {
     it('does not call the API', async () => {
       await assert.rejects(call(), { code: 'VISION_NOT_CONFIGURED' });
     });
+  });
+});
+
+describe('OCR matching (match.js)', () => {
+  it('normalises case, spaces, dashes and the O/0 I/1 S/5 B/8 confusions', () => {
+    assert.equal(normalize('3wa1110-3ae02-0aa0'), normalize('3WA111O 3AE02 OAA0'));
+    assert.equal(normalize(' OE/26 1006'), '0E/261006');
+  });
+
+  it('scales the allowed edit distance with the value length', () => {
+    assert.equal(maxDistance('5000A'), 0);
+    assert.equal(maxDistance('OE/261006500143'), 1);
+    assert.equal(maxDistance('3WA1110-3AE02-0AA0'), 2);
+  });
+
+  it('never treats a different short value as agreement (5000A / 1000A)', () => {
+    assert.equal(fuzzyContains('In 1000A max', '5000A'), false);
+    assert.equal(fuzzyContains('In 5OOOA max', '5000A'), true);
+  });
+
+  it('tolerates small OCR slips on long values only', () => {
+    assert.equal(fuzzyContains('ID-No. OE/26100650014', 'OE/261006500143'), true);
+    assert.equal(fuzzyContains('3WA1110-3AE02-0AAO Z=D80', '3WA1110-3AE02-0AA0'), true);
+    assert.equal(fuzzyContains('OE/267077600047', 'OE/261011600047'), false);
+  });
+
+  it('finds pattern matches inside text with the field patterns of deviceTypes.js', () => {
+    const text = 'ID-No.\nOE/261006500143 3WA1110-3AE02-0AA0\nXOE/2610065001431';
+    assert.deepEqual(findCandidates(text, 'idNo'), ['OE/261006500143']);
+    assert.deepEqual(findCandidates(text, 'productCode'), ['3WA1110-3AE02-0AA0']);
+    assert.deepEqual(findCandidates('', 'idNo'), []);
+    assert.deepEqual(findCandidates(text, 'tag'), []);
   });
 });
