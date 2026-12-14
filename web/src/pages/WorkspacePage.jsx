@@ -166,6 +166,12 @@ export function WorkspacePage() {
         notifyPendingChanged();
         if (image.extraction?.status === 'failed') {
           setUnread((current) => [...current, `${file.name}: ${extractionErrorText(image.extraction.error)}`]);
+        } else if (image.extraction?.error) {
+          // The vision model failed but OCR filled some fields as suggestions.
+          setUnread((current) => [
+            ...current,
+            `${file.name}: ${extractionErrorText(image.extraction.error)} — yalnızca OCR'nin okuduğu alanlar dolduruldu, doğrula`,
+          ]);
         }
       } catch (err) {
         updateRow(key, { status: 'failed', error: errorText(err), retake: isQualityRejection(err) });
