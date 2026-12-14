@@ -447,6 +447,18 @@ export function WorkspacePage() {
         />
       </div>
 
+      <DevicesPanel
+        devices={devices}
+        deviceTypes={deviceTypes}
+        assignPhoto={
+          selected && selected.image.status !== 'reviewed'
+            ? { name: selected.image.original.name, deviceType: selected.image.deviceType }
+            : null
+        }
+        assigning={submitting}
+        onAssign={(device) => assignTo(device.id)}
+      />
+
       {fromPending && (
         <IxMessageBar type="information" className="page-message" onClosedChange={() => setFromPending(false)}>
           <div className="message-body">
@@ -620,17 +632,6 @@ export function WorkspacePage() {
         </section>
       </div>
 
-      <DevicesPanel
-        devices={devices}
-        deviceTypes={deviceTypes}
-        assignPhoto={
-          selected && selected.image.status !== 'reviewed'
-            ? { name: selected.image.original.name, deviceType: selected.image.deviceType }
-            : null
-        }
-        assigning={submitting}
-        onAssign={(device) => assignTo(device.id)}
-      />
     </IxContent>
   );
 }

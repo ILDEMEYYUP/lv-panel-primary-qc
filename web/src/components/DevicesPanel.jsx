@@ -1,15 +1,15 @@
 import { IxButton, IxCheckbox, IxEmptyState, IxPill, IxTypography } from '@siemens/ix-react';
-import { iconCheckboxes, iconSearch } from '@siemens/ix-icons/icons';
+import { iconChevronDownSmall, iconChevronUpSmall, iconSearch } from '@siemens/ix-icons/icons';
 import { useState } from 'react';
 import { deviceTypeLabel, fieldLabel } from '../lib/labels.js';
-import { StepHeader } from './StepHeader.jsx';
 
-// The devices already recorded in this panel, one table per device type. The merge key comes first: the
-// operator recognises a device by its ID No. A device is "eksik" while a field the PL report needs is empty
-// (deviceTypes.js: reportRequired); that never blocks saving, it only shows what is still to be photographed.
-// Only while a photo awaiting review is selected (assignPhoto: its name and type), each device of that type
-// offers to take it (onAssign), and a line above the tables says which photo that is.
+// The panel's state, not a step of the work: one line under the page header ("Bu panoda 5 cihaz · 2 eksik")
+// that opens the device tables, closed by default. Devices are the records the approved photos made, one
+// table per device type, ID No first. A device is "eksik" while a field the PL report needs is empty
+// (deviceTypes.js: reportRequired); that never blocks saving. Only while a photo awaiting review is selected
+// (assignPhoto: its name and type), each device of that type offers to take it (onAssign).
 export function DevicesPanel({ devices, deviceTypes, assignPhoto = null, assigning = false, onAssign }) {
+  const [open, setOpen] = useState(false);
   const [onlyIncomplete, setOnlyIncomplete] = useState(false);
   const incompleteCount = devices.filter((d) => d.complete === false).length;
   const shown = onlyIncomplete ? devices.filter((d) => d.complete === false) : devices;
@@ -17,26 +17,46 @@ export function DevicesPanel({ devices, deviceTypes, assignPhoto = null, assigni
 
   return (
     <section className="devices-panel">
-      <StepHeader
-        step={3}
-        title={`Bu panodaki cihazlar (${devices.length})`}
-        description="Onayladığın fotoğraflardan oluşan cihaz kayıtları. Rapora bunlar girer."
-      >
-        {incompleteCount > 0 && (
-          <IxButton variant="tertiary" onClick={() => setOnlyIncomplete((current) => !current)}>
-            {onlyIncomplete ? 'Tümünü göster' : `${incompleteCount} eksik — göster`}
-          </IxButton>
+      <div className="devices-summary">
+        {devices.length === 0 ? (
+          <IxTypography textColor="secondary">Bu panoda henüz onaylanmış cihaz yok</IxTypography>
+        ) : (
+          <>
+            <IxTypography>
+              Bu panoda {devices.length} cihaz
+              {incompleteCount > 0 && ' · '}
+            </IxTypography>
+            {incompleteCount > 0 && (
+              // Opens the tables with only the incomplete devices.
+              <IxButton
+                variant="tertiary"
+                className="incomplete-link"
+                onClick={() => {
+                  setOnlyIncomplete(true);
+                  setOpen(true);
+                }}
+              >
+                {incompleteCount} eksik
+              </IxButton>
+            )}
+            <IxButton
+              variant="tertiary"
+              className="devices-toggle"
+              icon={open ? iconChevronUpSmall : iconChevronDownSmall}
+              aria-expanded={open}
+              onClick={() => setOpen((current) => !current)}
+            >
+              {open ? 'gizle' : 'göster'}
+            </IxButton>
+          </>
         )}
-      </StepHeader>
-      {devices.length === 0 ? (
-        <IxEmptyState
-          layout="compact"
-          icon={iconCheckboxes}
-          header="Henüz onaylanmış cihaz yok"
-          description="Fotoğrafları 2. adımda onayladıkça cihaz kayıtları burada oluşur."
-        />
-      ) : (
-        <>
+      </div>
+
+      {open && devices.length > 0 && (
+        <div className="devices-body">
+          <IxTypography format="body-sm" textColor="secondary">
+            Onayladığın fotoğraflardan oluşan cihaz kayıtları. Rapora bunlar girer.
+          </IxTypography>
           <IxCheckbox
             label="Yalnızca eksik olanlar"
             checked={onlyIncomplete}
@@ -63,7 +83,7 @@ export function DevicesPanel({ devices, deviceTypes, assignPhoto = null, assigni
               />
             ))
           )}
-        </>
+        </div>
       )}
     </section>
   );
