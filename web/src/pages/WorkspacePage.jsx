@@ -16,7 +16,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { commitDevice } from '../api/devices.js';
 import { getDeviceTypes, getImage, uploadImage } from '../api/images.js';
-import { getPanel, listPanelImages } from '../api/orders.js';
+import { getPanel, listPanelDevices, listPanelImages } from '../api/orders.js';
+import { DevicesPanel } from '../components/DevicesPanel.jsx';
 import { FieldsPanel } from '../components/FieldsPanel.jsx';
 import { PhotoList } from '../components/PhotoList.jsx';
 import {
@@ -48,6 +49,8 @@ export function WorkspacePage() {
   // The order or panel is not registered: nothing can be uploaded to it.
   const [notFound, setNotFound] = useState(null);
   const [rows, setRows] = useState(null);
+  // Devices recorded in this panel; refreshed after every approval.
+  const [devices, setDevices] = useState([]);
   const [selectedKey, setSelectedKey] = useState(null);
   const [drafts, setDrafts] = useState({});
   const [error, setError] = useState(null);
@@ -83,11 +86,13 @@ export function WorkspacePage() {
     setRows(null);
     setSelectedKey(null);
     setDrafts({});
+    setDevices([]);
 
-    Promise.all([getPanel(orderNo, panelNo), listPanelImages(orderNo, panelNo)])
-      .then(([p, images]) => {
+    Promise.all([getPanel(orderNo, panelNo), listPanelImages(orderNo, panelNo), listPanelDevices(orderNo, panelNo)])
+      .then(([p, images, panelDevices]) => {
         if (cancelled) return;
         setPanel(p);
+        setDevices(panelDevices);
         setRows(images.map((image) => ({ key: image.id, status: 'uploaded', image })));
         const initial = images.find((image) => image.id === requestedImageId) ?? images[0];
         if (initial) {
@@ -139,6 +144,13 @@ export function WorkspacePage() {
       setDrafts((d) => ({ ...d, [key]: typed, [currentDraftKey]: undefined }));
     }
     setSelectedKey(key);
+  }
+
+  // A failed refresh keeps the last list; the approval itself already succeeded.
+  function refreshDevices() {
+    listPanelDevices(orderNo, panelNo)
+      .then(setDevices)
+      .catch(() => {});
   }
 
   function updateRow(key, patch) {
@@ -247,6 +259,7 @@ export function WorkspacePage() {
       // The request is kept: "Yeniyi yaz" sends it again for one conflicting field.
       setResult({ ...outcome, request: { imageId: row.image.id, deviceType: row.image.deviceType, fields }, kept: [] });
       notifyPendingChanged();
+      refreshDevices();
       const next = nextPendingKey(nextRows, row.key);
       if (next) selectPhoto(next, { keepResult: true });
     } catch (err) {
@@ -287,6 +300,7 @@ export function WorkspacePage() {
         overwritten: [...current.overwritten, ...outcome.overwritten],
         conflicts: current.conflicts.filter((c) => c.key !== key),
       }));
+      refreshDevices();
     } catch (err) {
       setError(`Yeni değer yazılamadı: ${errorText(err)}`);
     } finally {
@@ -490,6 +504,8 @@ export function WorkspacePage() {
           )}
         </section>
       </div>
+
+      <DevicesPanel devices={devices} deviceTypes={deviceTypes} />
     </IxContent>
   );
 }

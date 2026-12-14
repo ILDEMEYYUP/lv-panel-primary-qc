@@ -96,6 +96,25 @@ describe('POST /api/devices/commit — merging photos of one device (§3.2)', ()
     assert.equal(image.deviceId, body.device.id);
   });
 
+  it('records a photo with only the ID No: the device is created and stays incomplete until filled', async () => {
+    const ONLY_ID = 'OE/260000000501';
+    const first = await commit({ imageId: (await upload()).id, deviceType: 'circuit_breaker', fields: { idNo: ONLY_ID } });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.created, true);
+    assert.equal(first.body.device.complete, false);
+    assert.deepEqual(first.body.device.missingFields, ['yellowLabel', 'ratedCurrent', 'productCode']);
+
+    // Tag/designation come from the yellow label and options are optional: neither is asked for.
+    const second = await commit({
+      imageId: (await upload()).id,
+      deviceType: 'circuit_breaker',
+      fields: { idNo: ONLY_ID, yellowLabel: '-QA2 -LBB02', ratedCurrent: '1000A', productCode: '3WA1110-3AE02-0AA0' },
+    });
+    assert.equal(second.body.created, false);
+    assert.equal(second.body.device.complete, true);
+    assert.deepEqual(second.body.device.missingFields, []);
+  });
+
   it('merges a second photo of the same device: one device, empty fields filled', async () => {
     const side = await upload();
     const { status, body } = await commit({

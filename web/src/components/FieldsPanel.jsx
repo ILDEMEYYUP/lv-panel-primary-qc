@@ -56,10 +56,14 @@ export function FieldsPanel({ deviceType, image, values, onChange, fieldErrors, 
           {deviceType.fields.map((definition, index) => {
             const field = extracted.get(definition.key) ?? { ...definition, value: null, score: null, note: null };
             const serverError = fieldErrors?.[definition.key];
-            const level = serverError ? 'danger' : scored ? scoreLevel(field.score) : 'none';
-            const explanation = serverError ?? (scored ? scoreExplanation(field) : null);
             const inputId = `field-${definition.key}`;
             const required = definition.key === deviceType.mergeKey;
+            // Nothing was read for an optional field: that is not an error. A photo often shows only some
+            // fields; the rest come from another photo of the same device.
+            const notInPhoto = scored && field.value == null && !required;
+            const level = serverError ? 'danger' : scored && !notInPhoto ? scoreLevel(field.score) : 'none';
+            const explanation =
+              serverError ?? (notInPhoto ? 'Bu fotoğrafta yok — boş bırakılabilir' : scored ? scoreExplanation(field) : null);
             const example = fieldExample(deviceType.key, definition.key);
             return (
               <div className="field" key={definition.key}>
@@ -81,7 +85,7 @@ export function FieldsPanel({ deviceType, image, values, onChange, fieldErrors, 
                     // Enter on the last field submits: the operator's hands stay on the keyboard.
                     onKeyDown={index === lastIndex ? (e) => e.key === 'Enter' && submit() : undefined}
                   />
-                  {scored && <ScoreBadge score={field.score} />}
+                  {scored && <ScoreBadge score={notInPhoto ? null : field.score} />}
                 </div>
               </div>
             );
@@ -92,7 +96,7 @@ export function FieldsPanel({ deviceType, image, values, onChange, fieldErrors, 
       <IxTypography format="body-sm" textColor="secondary">
         {[
           image && `Kaynak: ${image.original.name}`,
-          deviceType.mergeKey && `Birleştirme anahtarı: ${fieldLabel(deviceType.mergeKey)}`,
+          deviceType.mergeKey && `Zorunlu tek alan: ${fieldLabel(deviceType.mergeKey)} — diğerleri boş bırakılabilir`,
         ]
           .filter(Boolean)
           .join(' · ')}

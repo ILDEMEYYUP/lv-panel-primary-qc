@@ -1,6 +1,6 @@
 import { dataSource } from '../db/dataSource.js';
 import { Device } from '../db/entities/Device.js';
-import { DEVICE_TYPES } from '../devices/deviceTypes.js';
+import { DEVICE_COLUMNS, DEVICE_TYPES } from '../devices/deviceTypes.js';
 
 // Panonun cihazları rapordaki sırayla (eklenme sırası); alanlar aynı sorgudaki join ile gelir.
 export async function listByPanel(panelId) {
@@ -47,7 +47,23 @@ function toRecord(device) {
     designation: device.designation,
     yellowLabel: device.yellowLabel,
     fields,
+    ...completeness(device, fields),
     createdAt: device.createdAt.toISOString(),
     updatedAt: device.updatedAt.toISOString(),
   };
+}
+
+// PL raporunda dolu olması beklenen alanlardan boş olanlar (deviceTypes.js: reportRequired).
+// complete: hiç boş yoksa true; türün tanımında işaretli alan yoksa null (eksikliği bilinmez).
+function completeness(device, fields) {
+  const definition = DEVICE_TYPES[device.deviceType];
+  const required = (definition?.fields ?? []).filter((f) => f.reportRequired).map((f) => f.key);
+  if (required.length === 0) return { missingFields: [], complete: null };
+  const valueOf = (key) => {
+    if (DEVICE_COLUMNS.includes(key)) return device[key];
+    if (key === definition.mergeKey) return device.mergeKey;
+    return fields.find((f) => f.key === key)?.value;
+  };
+  const missingFields = required.filter((key) => !valueOf(key));
+  return { missingFields, complete: missingFields.length === 0 };
 }

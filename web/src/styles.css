@@ -172,7 +172,17 @@ ix-card {
   flex: 1;
 }
 
-/* Tables (orders, panels, pending) */
+/* Devices of the panel: a full-width section under the two columns. */
+.devices-panel {
+  display: block;
+  margin-top: 2.5rem;
+}
+
+.devices-panel ix-checkbox {
+  margin-bottom: 1rem;
+}
+
+/* Tables (orders, panels, pending, devices) */
 
 .loading {
   display: flex;

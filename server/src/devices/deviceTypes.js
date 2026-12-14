@@ -11,6 +11,9 @@
 // derivedFrom: modelden istenmez, okunan başka bir alandan türetilir (extraction/parsers.js).
 // ocr: ikinci okuyucunun (OCR) bu alanın skoruna sinyal verdiği alanlar. Yalnızca saha fotoğraflarında ölçülüp
 // doğrulananlar işaretlidir (scripts/ocr-measurement.md); sarı etiket ölçüldü ve bilinçli olarak dışarıda.
+// reportRequired: PL raporunda dolu olması beklenen alan. Boşsa cihaz "eksik" sayılır; kaydı engellemez
+// (onayda tek zorunlu alan mergeKey'dir), yalnızca listede rozet, filtre ve rapordaki uyarı içindir.
+// Sarı etiketten türetilen tag/designation ayrıca aranmaz. Tanımında hiç işaret olmayan türün eksikliği bilinmez.
 export const DEVICE_COLUMNS = ['tag', 'designation', 'yellowLabel'];
 
 // ID No: "OE/" + 12 rakam (PL ve kesici etiketlerinde hep bu biçimde).
@@ -86,6 +89,7 @@ export const DEVICE_TYPES = {
         pattern: '^-[A-Z]{1,3}\\d{1,3} -[A-Z]{2,4}\\d{2,3}[A-Z]?$',
         format: 'the two lines of the sticker, each starting with "-", separated by one space, e.g. -QA1 -LBB01',
         hint: '-TAG -TANIM (ör. -QA1 -LBB01)',
+        reportRequired: true,
         location: 'The small yellow sticker on the front, usually two lines such as "-QA1" and "-LBB01".',
       },
       {
@@ -107,6 +111,7 @@ export const DEVICE_TYPES = {
         label: 'ID NO',
         ...ID_NO,
         ocr: true,
+        reportRequired: true,
         location: 'Printed after "ID-No." on the white side label next to the QR code, and vertically at the right edge of the front.',
       },
       {
@@ -115,6 +120,7 @@ export const DEVICE_TYPES = {
         pattern: '^\\d{2,4}A$',
         format: 'digits followed by A, no space, e.g. 5000A',
         ocr: true,
+        reportRequired: true,
         hint: 'rakam + A (ör. 5000A)',
         location: 'The rated current marked "In" on the rating plate at the top right of the front.',
       },
@@ -124,6 +130,7 @@ export const DEVICE_TYPES = {
         pattern: '^3(?:WA|VA)\\d{4}-\\d[A-Z]{2}\\d{2}-\\d[A-Z]{2}\\d$',
         format: 'e.g. 3WA1350-5FE61-1AA4',
         ocr: true,
+        reportRequired: true,
         hint: '3WA1350-5FE61-1AA4 biçimi',
         location: 'The large order number starting with 3WA (or 3VA) on the side label.',
       },
