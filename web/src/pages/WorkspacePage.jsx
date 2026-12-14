@@ -147,6 +147,10 @@ export function WorkspacePage() {
     setSelectedKey(key);
   }
 
+  // The form's current values, read from its inputs (FieldsPanel); null while nothing can be approved.
+  const collectFields = useRef(null);
+  const assignTo = (deviceId) => collectFields.current && approve(collectFields.current(), { deviceId });
+
   // A failed refresh keeps the last list; the approval itself already succeeded.
   function refreshDevices() {
     listPanelDevices(orderNo, panelNo)
@@ -256,7 +260,8 @@ export function WorkspacePage() {
 
   // Approve: one request; a 409 is answered by the operator and the same request is sent again
   // with confirmMove. Conflicting values are not an error: the rest was saved, the operator sees what was not.
-  async function approve(fields, { confirmMove = false } = {}) {
+  // deviceId adds the photo to that device of this panel instead of finding it by the ID No.
+  async function approve(fields, { confirmMove = false, deviceId } = {}) {
     if (!reviewer.trim()) {
       setReviewerMissing(true);
       setError('Onaylamadan önce "Kontrol eden" alanına adını yaz.');
@@ -273,6 +278,7 @@ export function WorkspacePage() {
         imageId: row.image.id,
         deviceType: row.image.deviceType,
         fields,
+        deviceId,
         reviewedBy: reviewer.trim(),
         confirmMove,
       });
@@ -281,7 +287,11 @@ export function WorkspacePage() {
       setRows(nextRows);
       setDrafts((current) => ({ ...current, [row.key]: undefined }));
       // The request is kept: "Yeniyi yaz" sends it again for one conflicting field.
-      setResult({ ...outcome, request: { imageId: row.image.id, deviceType: row.image.deviceType, fields }, kept: [] });
+      setResult({
+        ...outcome,
+        request: { imageId: row.image.id, deviceType: row.image.deviceType, fields, deviceId },
+        kept: [],
+      });
       notifyPendingChanged();
       refreshDevices();
       const next = nextPendingKey(nextRows, row.key);
@@ -530,12 +540,21 @@ export function WorkspacePage() {
               submitting={submitting}
               onSubmit={approve}
               onSkip={skip}
+              devices={devices.filter((d) => d.deviceType === typeDefinition.key)}
+              onAssign={(deviceId, fields) => approve(fields, { deviceId })}
+              collectRef={collectFields}
             />
           )}
         </section>
       </div>
 
-      <DevicesPanel devices={devices} deviceTypes={deviceTypes} />
+      <DevicesPanel
+        devices={devices}
+        deviceTypes={deviceTypes}
+        assignType={selected && selected.image.status !== 'reviewed' ? selected.image.deviceType : null}
+        assigning={submitting}
+        onAssign={(device) => assignTo(device.id)}
+      />
     </IxContent>
   );
 }

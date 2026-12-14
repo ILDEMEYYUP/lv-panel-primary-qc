@@ -19,8 +19,10 @@ const MAX_REVIEWER_LENGTH = 100;
 //  - kayıtlı değerle çelişen alan yazılmaz, conflicts'te döner (istek yine başarılıdır). Operatör
 //    "yeniyi yaz" derse aynı istek resolveConflicts: { key: 'incoming' } ile tekrar gelir; onaylanmış
 //    görsel yalnızca bu yolla ve yalnızca bağlı olduğu cihaz için yeniden gönderilebilir.
+// deviceId verilirse cihaz mergeKey ile aranmaz, o cihaz kullanılır: ID No'su görünmeyen bir kare (ör. yalnızca
+// sarı etiketli ön yüz) operatörün seçtiği, aynı panodaki mevcut cihaza eklenir. Karede ID No da varsa aynı olmalıdır.
 export async function commitDevice(body) {
-  const { imageId, deviceType, values, mergeKey, confirmMove, reviewedBy, overwrite } = parseRequest(body);
+  const { imageId, deviceType, values, mergeKey, deviceId, confirmMove, reviewedBy, overwrite } = parseRequest(body);
 
   return dataSource.transaction(async (manager) => {
     const image = await manager.getRepository(Image).findOne({ where: { id: imageId }, relations: { fields: true } });
@@ -36,9 +38,9 @@ export async function commitDevice(body) {
       throw new HttpError(400, 'IMAGE_HAS_NO_PANEL', 'A device can only be recorded for an image uploaded to a panel.');
     }
 
-    const { device, created, moved } = await findOrCreateDevice(manager, {
-      deviceType, mergeKey, panelId: image.panelId, confirmMove, reviewedBy,
-    });
+    const { device, created, moved } = deviceId
+      ? await findChosenDevice(manager, { deviceId, deviceType, mergeKey, panelId: image.panelId })
+      : await findOrCreateDevice(manager, { deviceType, mergeKey, panelId: image.panelId, confirmMove, reviewedBy });
     // Onaylanmış görsel başka bir cihaza yazılamaz (açılan/taşınan kayıt transaction ile geri alınır).
     if (resolving && device.id !== image.deviceId) {
       throw new HttpError(409, 'IMAGE_ALREADY_REVIEWED', 'This image has already been reviewed for another device.');
@@ -46,7 +48,7 @@ export async function commitDevice(body) {
     const { filled, overwritten, conflicts } = await mergeValues(manager, device, values, imageId, overwrite);
     if (overwritten.length > 0) {
       console.info(
-        `[devices] overwrote ${overwritten.map((o) => `${o.key} ${o.previous} → ${o.value}`).join(', ')} on device ${device.id} (${mergeKey}), by ${reviewedBy}`,
+        `[devices] overwrote ${overwritten.map((o) => `${o.key} ${o.previous} → ${o.value}`).join(', ')} on device ${device.id} (${device.mergeKey}), by ${reviewedBy}`,
       );
     }
     await recordReview(manager, image, values, reviewedBy);
@@ -54,6 +56,30 @@ export async function commitDevice(body) {
 
     return { deviceId: device.id, created, moved, filled, overwritten, conflicts };
   });
+}
+
+// Operatörün seçtiği cihaz: aynı tür ve görselin panosunda olmalı (liste o panonun cihazlarıdır).
+// Satır kilitlenir; aynı cihaza eşzamanlı onaylar sıraya girer.
+async function findChosenDevice(manager, { deviceId, deviceType, mergeKey, panelId }) {
+  const [row] = await manager.query('SELECT id FROM devices WITH (UPDLOCK, HOLDLOCK) WHERE id = @0', [deviceId]);
+  const device = row && (await manager.getRepository(Device).findOne({ where: { id: row.id }, relations: { fields: true } }));
+  if (!device) throw new HttpError(404, 'DEVICE_NOT_FOUND', 'Device not found.');
+  if (device.deviceType !== deviceType) {
+    throw new HttpError(400, 'DEVICE_TYPE_MISMATCH', `Device ${deviceId} is a ${device.deviceType}, not a ${deviceType}.`);
+  }
+  if (device.panelId !== panelId) {
+    throw new HttpError(400, 'DEVICE_NOT_IN_PANEL', 'The chosen device is not in the panel of this image.');
+  }
+  if (mergeKey && mergeKey !== device.mergeKey) {
+    const keyField = DEVICE_TYPES[deviceType].mergeKey;
+    throw new HttpError(
+      400,
+      'MERGE_KEY_MISMATCH',
+      `This image shows ${keyField} ${mergeKey}, the chosen device is ${device.mergeKey}.`,
+      { field: keyField, deviceMergeKey: device.mergeKey },
+    );
+  }
+  return { device, created: false, moved: false };
 }
 
 // (deviceType, mergeKey) satırı UPDLOCK + HOLDLOCK ile okunur: aynı cihaz için eşzamanlı iki onay
@@ -152,7 +178,15 @@ async function recordReview(manager, image, values, reviewedBy) {
 }
 
 function parseRequest(body) {
-  const { imageId, deviceType, fields = {}, confirmMove = false, reviewedBy, resolveConflicts = {} } = body ?? {};
+  const {
+    imageId,
+    deviceType,
+    fields = {},
+    deviceId = null,
+    confirmMove = false,
+    reviewedBy,
+    resolveConflicts = {},
+  } = body ?? {};
 
   if (!isUuid(imageId)) throw new HttpError(404, 'IMAGE_NOT_FOUND', 'Image not found.');
   if (!isDeviceType(deviceType)) throw new HttpError(400, 'INVALID_DEVICE_TYPE', 'Unknown device type.');
@@ -185,20 +219,26 @@ function parseRequest(body) {
     values[key] = value;
   }
 
+  if (deviceId !== null && !(Number.isSafeInteger(deviceId) && deviceId > 0)) {
+    throw new HttpError(400, 'INVALID_DEVICE_ID', 'deviceId must be a positive integer.');
+  }
+
   const keyField = known.get(definition.mergeKey);
   let mergeKey = values[keyField.key];
-  if (!mergeKey) {
+  if (mergeKey) {
+    if (keyField.uppercase) mergeKey = mergeKey.toUpperCase();
+    if (keyField.pattern && !new RegExp(keyField.pattern).test(mergeKey)) {
+      throw new HttpError(400, 'INVALID_MERGE_KEY', `${keyField.key} has an invalid format: expected ${keyField.format}.`, {
+        field: keyField.key,
+      });
+    }
+    values[keyField.key] = mergeKey;
+  } else if (!deviceId) {
+    // Mevcut cihaza eklenen karede ID No olmayabilir; o zaman cihaz deviceId ile bellidir.
     throw new HttpError(400, 'MERGE_KEY_REQUIRED', `${keyField.key} is required to record a ${deviceType}.`, {
       field: keyField.key,
     });
   }
-  if (keyField.uppercase) mergeKey = mergeKey.toUpperCase();
-  if (keyField.pattern && !new RegExp(keyField.pattern).test(mergeKey)) {
-    throw new HttpError(400, 'INVALID_MERGE_KEY', `${keyField.key} has an invalid format: expected ${keyField.format}.`, {
-      field: keyField.key,
-    });
-  }
-  values[keyField.key] = mergeKey;
 
   // Çelişki kararı alan başına: 'existing' (varsayılan) kayıtlıyı tutar, 'incoming' gelen değeri yazar.
   if (typeof resolveConflicts !== 'object' || resolveConflicts === null || Array.isArray(resolveConflicts)) {
@@ -218,6 +258,7 @@ function parseRequest(body) {
     deviceType,
     values,
     mergeKey,
+    deviceId,
     confirmMove: confirmMove === true,
     reviewedBy: reviewer,
     overwrite,

@@ -80,6 +80,8 @@ const UPLOAD_ERRORS = {
   DEVICE_TYPE_MISMATCH: 'Fotoğraf başka bir cihaz türüyle yüklenmiş',
   IMAGE_HAS_NO_PANEL: 'Panosuz yüklenen fotoğraf cihaza kaydedilemez',
   NOT_A_DEVICE: 'Pano etiketi bir cihaz değil; cihaz olarak kaydedilemez',
+  DEVICE_NOT_IN_PANEL: 'Seçilen cihaz bu panoda değil',
+  DEVICE_NOT_FOUND: 'Seçilen cihaz bulunamadı — sayfayı yenile',
   INVALID_ORDER_NO: ORDER_NO_FORMAT,
   ORDER_EXISTS: 'Bu sipariş no zaten kayıtlı',
   PANEL_EXISTS: 'Bu pano no bu siparişte zaten kayıtlı',
@@ -104,6 +106,9 @@ export function fieldErrorText(err) {
   if (!field) return null;
   if (err.code === 'MERGE_KEY_REQUIRED') return `${fieldLabel(field)} gerekli — cihaz bu numarayla kaydedilir`;
   if (err.code === 'INVALID_MERGE_KEY') return MERGE_KEY_FORMATS[field] ?? 'Biçim hatalı';
+  if (err.code === 'MERGE_KEY_MISMATCH') {
+    return `Seçilen cihaz ${err.body.deviceMergeKey} — bu fotoğraftaki ${fieldLabel(field)} farklı`;
+  }
   return FIELD_ERRORS[err.code] ?? err.message;
 }
 

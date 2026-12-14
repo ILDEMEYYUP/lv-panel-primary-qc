@@ -1,4 +1,13 @@
-import { IxButton, IxCard, IxCardContent, IxFieldLabel, IxInput, IxTypography } from '@siemens/ix-react';
+import {
+  IxButton,
+  IxCard,
+  IxCardContent,
+  IxDropdownButton,
+  IxDropdownItem,
+  IxFieldLabel,
+  IxInput,
+  IxTypography,
+} from '@siemens/ix-react';
 import { useRef } from 'react';
 import { deviceTypeLabel, fieldExample, fieldLabel } from '../lib/labels.js';
 import { scoreExplanation, scoreLevel } from '../lib/score.js';
@@ -8,7 +17,21 @@ import { ScoreBadge } from './ScoreBadge.jsx';
 // selected, its extracted values and scores fill the form; without one, values are typed by hand.
 // Every field stays editable whatever its score; the score only picks the colour and the
 // explanation line under the value. A field the server rejected shows the server's reason instead.
-export function FieldsPanel({ deviceType, image, values, onChange, fieldErrors, submitting, onSubmit, onSkip }) {
+// "Mevcut cihaza ekle" sends the same values to a device of this panel chosen by the operator, for a photo
+// that does not show the ID No. collectRef lets the devices table below do the same from its rows.
+export function FieldsPanel({
+  deviceType,
+  image,
+  values,
+  onChange,
+  fieldErrors,
+  submitting,
+  onSubmit,
+  onSkip,
+  devices = [],
+  onAssign,
+  collectRef,
+}) {
   const extracted = new Map(image?.fields.map((f) => [f.key, f]));
   // Scores exist only once the photo has been read; until then one note replaces a per-field line.
   const scored = !!image?.fields.some((f) => f.score != null);
@@ -22,12 +45,13 @@ export function FieldsPanel({ deviceType, image, values, onChange, fieldErrors, 
   // default priority while a click or Enter is handled at once, so fast typing (or a barcode scanner
   // that types and presses Enter) would otherwise send values without the last keystrokes.
   const inputs = useRef({});
+  const collect = () =>
+    Object.fromEntries(deviceType.fields.map(({ key }) => [key, inputs.current[key]?.value ?? shownValue(key)]));
   const submit = () => {
     if (!canSubmit) return;
-    onSubmit(
-      Object.fromEntries(deviceType.fields.map(({ key }) => [key, inputs.current[key]?.value ?? shownValue(key)])),
-    );
+    onSubmit(collect());
   };
+  if (collectRef) collectRef.current = canSubmit ? collect : null;
   const lastIndex = deviceType.fields.length - 1;
 
   return (
@@ -108,6 +132,16 @@ export function FieldsPanel({ deviceType, image, values, onChange, fieldErrors, 
             Onayla ve kaydet
           </IxButton>
           {/* Skipping never calls the server: the image stays in the pending queue. */}
+          {/* Native click on the items: like ix-list-item, an item event is not relied on inside ix-application. */}
+          <IxDropdownButton variant="secondary" label="Mevcut cihaza ekle" disabled={!canSubmit || devices.length === 0}>
+            {devices.map((device) => (
+              <IxDropdownItem
+                key={device.id}
+                label={[device.mergeKey, device.yellowLabel].filter(Boolean).join(' · ')}
+                onClick={() => canSubmit && onAssign(device.id, collect())}
+              />
+            ))}
+          </IxDropdownButton>
           <IxButton variant="secondary" disabled={!image || reviewed || submitting} onClick={onSkip}>
             Atla
           </IxButton>
