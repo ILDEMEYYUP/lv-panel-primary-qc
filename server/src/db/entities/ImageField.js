@@ -1,4 +1,5 @@
 import { EntitySchema } from 'typeorm';
+import { booleanTransformer } from '../transformers.js';
 
 // Görselden okunan her alan ayrı satırdır (cihaz türleri farklı alanlara sahip).
 // (key, value) indeksi seri numarası gibi alanlarla aramayı hızlandırır.
@@ -18,6 +19,8 @@ export const ImageField = new EntitySchema({
     // İkinci okuyucunun (OCR) bu alan için okuduğu değer, denetim ve hata ayıklama için. Skoru etkileyen
     // karşılaştırmanın girdisidir; OCR yoksa ya da bir şey bulamadıysa null. API'den dönmez.
     ocrValue: { type: 'nvarchar', length: 500, nullable: true },
+    // The value was not read on this photo but taken from another photo of the same upload batch.
+    inferred: { type: 'bit', default: false, transformer: booleanTransformer },
     // Operatör onayı: pending → approved / corrected / skipped
     reviewStatus: { type: 'nvarchar', length: 20, default: 'pending' },
     reviewedValue: { type: 'nvarchar', length: 500, nullable: true },

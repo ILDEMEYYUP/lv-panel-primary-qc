@@ -95,7 +95,7 @@ export function WorkspacePage() {
         if (cancelled) return;
         setPanel(p);
         setDevices(panelDevices);
-        setRows(images.map((image) => ({ key: image.id, status: 'uploaded', image })));
+        setRows(images.map((image) => ({ key: image.id, status: 'uploaded', image, uploadBatch: image.uploadBatch })));
         const initial = images.find((image) => image.id === requestedImageId) ?? images[0];
         if (initial) {
           setSelectedKey(initial.id);
@@ -148,7 +148,7 @@ export function WorkspacePage() {
   // Uploads finish seconds later; by then the operator may have started typing. The latest
   // selection and drafts are read from here, not from the closure of when the upload started.
   const latest = useRef({});
-  latest.current = { selectedKey, drafts, draftKey };
+  latest.current = { selectedKey, drafts, draftKey, rows: rows ?? [] };
 
   // A finished upload is selected unless that would hide unsaved edits of another photo.
   // Values typed with no photo selected belong to the photo that was being uploaded: they move to it.
@@ -167,7 +167,29 @@ export function WorkspacePage() {
   const collectFields = useRef(null);
   // The one path for adding the selected photo to a chosen device: the dropdown next to the approve
   // button and the link in the devices table both call it.
-  const assignTo = (deviceId) => collectFields.current && approve(collectFields.current(), { deviceId });
+  // An ID No suggested by the upload batch belongs to that batch's device: it is not sent when the
+  // operator picks another device (it would be refused as a different ID No).
+  const assignTo = (deviceId) => {
+    if (!collectFields.current) return;
+    const fields = collectFields.current();
+    const key = typeDefinition?.mergeKey;
+    const suggested = selected?.image.fields.find((f) => f.key === key && f.inferred);
+    if (suggested && fields[key] === suggested.value) fields[key] = '';
+    approve(fields, { deviceId });
+  };
+
+  // Each upload of a batch can change the ID No suggested to the batch's other photos (the server looks at
+  // the whole batch again), so their records are read again. A failed read keeps what is shown.
+  function refreshBatch(uploadBatch, exceptKey) {
+    const others = latest.current.rows.filter(
+      (r) => r.uploadBatch === uploadBatch && r.key !== exceptKey && r.status === 'uploaded',
+    );
+    for (const row of others) {
+      getImage(row.image.id)
+        .then((image) => updateRow(row.key, { image }))
+        .catch(() => {});
+    }
+  }
 
   // A failed refresh keeps the last list; the approval itself already succeeded.
   function refreshDevices() {
@@ -186,10 +208,12 @@ export function WorkspacePage() {
   // retake replaces in place.
   const uploadQueue = useRef(Promise.resolve());
   function uploadFiles(files, replaceKey) {
+    // A retake stays in the batch of the row it replaces.
+    const uploadBatch = (replaceKey && rows.find((r) => r.key === replaceKey)?.uploadBatch) || crypto.randomUUID();
     const batch = [...files].map((file) => {
       const previewUrl = URL.createObjectURL(file);
       previewUrls.current.add(previewUrl);
-      return { key: crypto.randomUUID(), file, previewUrl, deviceType };
+      return { key: crypto.randomUUID(), file, previewUrl, deviceType, uploadBatch };
     });
     const queued = batch.map(({ key, file, previewUrl }) => ({
       key,
@@ -197,6 +221,7 @@ export function WorkspacePage() {
       name: file.name,
       size: file.size,
       previewUrl,
+      uploadBatch,
     }));
     setRows((current) =>
       replaceKey
@@ -210,7 +235,7 @@ export function WorkspacePage() {
     });
   }
 
-  async function uploadOne({ key, file, deviceType: type }, { select }) {
+  async function uploadOne({ key, file, deviceType: type, uploadBatch }, { select }) {
     updateRow(key, { status: 'uploading' });
     try {
       const image = await uploadImage({
@@ -218,9 +243,11 @@ export function WorkspacePage() {
         deviceType: type,
         orderNo,
         panelNo,
+        uploadBatch,
         onSent: () => updateRow(key, { status: 'reading' }),
       });
       updateRow(key, { status: 'uploaded', image });
+      refreshBatch(uploadBatch, key);
       if (select) selectUploaded(key);
       notifyPendingChanged();
       if (image.extraction?.status === 'failed') {
@@ -585,6 +612,7 @@ export function WorkspacePage() {
               onSubmit={approve}
               onSkip={skip}
               devices={devices.filter((d) => d.deviceType === typeDefinition.key)}
+              batchSize={selected?.uploadBatch ? rows.filter((r) => r.uploadBatch === selected.uploadBatch).length : 0}
               onAssign={assignTo}
               collectRef={collectFields}
             />

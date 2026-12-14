@@ -8,6 +8,7 @@ import { singleImage } from '../middleware/upload.js';
 import * as imageRepository from '../repositories/imageRepository.js';
 import * as orderRepository from '../repositories/orderRepository.js';
 import { convertToWebp } from '../services/imageConverter.js';
+import { inferBatchMergeKey } from '../services/batchInference.js';
 import { assertImageQuality } from '../services/imageQuality.js';
 import { deleteImageFile, imageFilePath, saveImageFile, saveOriginalFile } from '../services/imageStore.js';
 
@@ -29,6 +30,11 @@ router.post('/images', singleImage('image'), async (req, res) => {
   }
   const orderNo = req.body.orderNo?.trim() || null;
   const panelNo = req.body.panelNo?.trim() || null;
+  // uploadBatch: the same id on photos chosen together (services/batchInference.js).
+  const uploadBatch = req.body.uploadBatch?.trim().toLowerCase() || null;
+  if (uploadBatch && !isUuid(uploadBatch)) {
+    throw new HttpError(400, 'INVALID_UPLOAD_BATCH', 'uploadBatch must be a UUID.', { field: 'uploadBatch' });
+  }
   if (panelNo && !orderNo) {
     throw new HttpError(400, 'ORDER_NO_REQUIRED', 'A panel number cannot be recorded without an order number.');
   }
@@ -68,6 +74,7 @@ router.post('/images', singleImage('image'), async (req, res) => {
       orderId: order?.id ?? null,
       panelId: panel?.id ?? null,
       deviceType,
+      uploadBatch,
       status: IMAGE_STATUS.UPLOADED,
       fileName,
       mimeType: webp.mimeType,
@@ -96,6 +103,16 @@ router.post('/images', singleImage('image'), async (req, res) => {
       console.error('[extraction] could not save the extracted fields', err);
       extraction.status = 'failed';
       extraction.error = { code: 'EXTRACTION_FAILED', message: 'The extracted fields could not be saved.' };
+    }
+  }
+
+  // A failed inference must not fail the upload: the photo is stored and read either way.
+  if (uploadBatch) {
+    try {
+      await inferBatchMergeKey(uploadBatch, deviceType);
+      record = await imageRepository.findById(id);
+    } catch (err) {
+      console.error('[batch] could not infer the merge key', err);
     }
   }
 

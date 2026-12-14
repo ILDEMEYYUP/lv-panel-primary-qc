@@ -10,12 +10,15 @@ export function getImage(id) {
 
 // XMLHttpRequest, not fetch: its upload events tell when the file has been sent. The server reads the
 // photo before it answers, which can take a minute; onSent lets the screen say "okunuyor" meanwhile.
-export function uploadImage({ file, deviceType, orderNo, panelNo, onSent }) {
+// uploadBatch: the same id on photos chosen together; the server lets one ID No read among them stand in
+// for the others as a suggestion.
+export function uploadImage({ file, deviceType, orderNo, panelNo, uploadBatch, onSent }) {
   const form = new FormData();
   form.append('image', file);
   form.append('deviceType', deviceType);
   if (orderNo) form.append('orderNo', orderNo);
   if (panelNo) form.append('panelNo', panelNo);
+  if (uploadBatch) form.append('uploadBatch', uploadBatch);
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();

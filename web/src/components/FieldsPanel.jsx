@@ -32,6 +32,7 @@ export function FieldsPanel({
   devices = [],
   onAssign,
   collectRef,
+  batchSize = 0,
 }) {
   const extracted = new Map(image?.fields.map((f) => [f.key, f]));
   // Scores exist only once the photo has been read; until then one note replaces a per-field line.
@@ -54,6 +55,11 @@ export function FieldsPanel({
   };
   if (collectRef) collectRef.current = canSubmit ? collect : null;
   const lastIndex = deviceType.fields.length - 1;
+
+  // The ID No was not read on this photo but suggested by the photos uploaded with it, and the operator
+  // has not changed it: say so, and let them drop the assumption or choose another device.
+  const keyField = extracted.get(deviceType.mergeKey);
+  const assumed = !reviewed && keyField?.inferred && shownValue(deviceType.mergeKey) === keyField.value;
 
   return (
     <>
@@ -78,6 +84,26 @@ export function FieldsPanel({
                 : 'Bu cihaz türü otomatik okunmuyor — değerleri elle gir.'
               : null}
       </IxTypography>
+
+      {assumed && (
+        <div className="batch-assumption">
+          <IxTypography format="body-sm">
+            Birlikte yüklenen {batchSize} fotoğrafla aynı cihaza ait sayıldı: <strong>{keyField.value}</strong>
+          </IxTypography>
+          <IxDropdownButton variant="tertiary" label="Değiştir" disabled={submitting}>
+            <IxDropdownItem label="Varsayımı kaldır" onClick={() => onChange(deviceType.mergeKey, '')} />
+            {devices
+              .filter((device) => device.mergeKey !== keyField.value)
+              .map((device) => (
+                <IxDropdownItem
+                  key={device.id}
+                  label={`Başka cihaza ekle: ${[device.mergeKey, device.yellowLabel].filter(Boolean).join(' · ')}`}
+                  onClick={() => canSubmit && onAssign(device.id)}
+                />
+              ))}
+          </IxDropdownButton>
+        </div>
+      )}
 
       <IxCard>
         <IxCardContent className="fields">

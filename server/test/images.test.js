@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -80,8 +81,9 @@ after(async () => {
   await fs.rm(uploadDir, { recursive: true, force: true });
 });
 
-function upload({ bytes, name = 'foto.jpg', type = 'image/jpeg', deviceType = 'circuit_breaker', orderNo, panelNo }) {
+function upload({ bytes, name = 'foto.jpg', type = 'image/jpeg', deviceType = 'circuit_breaker', orderNo, panelNo, uploadBatch }) {
   const form = new FormData();
+  if (uploadBatch) form.append('uploadBatch', uploadBatch);
   if (bytes) form.append('image', new Blob([bytes], { type }), name);
   if (deviceType) form.append('deviceType', deviceType);
   if (orderNo) form.append('orderNo', orderNo);
@@ -547,5 +549,79 @@ describe('Second reader (OCR)', () => {
     respondOcr = failingOcr;
     const body = await (await upload({ bytes: await makeImage.goodJpeg() })).json();
     assert.deepEqual([body.status, body.extraction.status, body.extraction.error.code], ['uploaded', 'failed', 'VISION_REQUEST_FAILED']);
+  });
+});
+
+describe('Upload batch: one ID No read in the batch stands in for the photos without one', () => {
+  const answer = (fields) => (req, res) =>
+    res
+      .writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(fields) }] } }] }));
+  const read = (value) => ({ value, confidence: 0.95 });
+  const nothing = { yellowLabel: read(null), idNo: read(null), ratedCurrent: read(null), productCode: read(null), productOptions: read(null) };
+  const front = { ...nothing, yellowLabel: read('-QA4 -LBB04') };
+  const side = (id) => ({ ...nothing, idNo: read(id), productCode: read('3WA1110-3AE02-0AA0') });
+  const plate = { ...nothing, ratedCurrent: read('1000A'), idNo: read('OE/260921') };
+  const target = { orderNo: '7024068125', panelNo: '10' };
+
+  // Each photo of the batch gets the next answer, in upload order.
+  async function uploadBatch(answers, uploadBatch = randomUUID()) {
+    const images = [];
+    for (const fields of answers) {
+      respondModel = answer(fields);
+      const res = await upload({ bytes: await makeImage.goodJpeg(), ...target, uploadBatch });
+      assert.equal(res.status, 201);
+      images.push(await res.json());
+    }
+    respondModel = failingModel;
+    return Promise.all(images.map(async (i) => (await fetch(`${baseUrl}/images/${i.id}`)).json()));
+  }
+  const idNoOf = (image) => image.fields.find((f) => f.key === 'idNo');
+
+  it('suggests the one ID No to the other photos at score 30, and one device results on approval', async () => {
+    const ID = 'OE/260000000801';
+    // The ID No is read on the second photo: the first one, read earlier, is updated afterwards.
+    const images = await uploadBatch([front, side(ID), plate]);
+    for (const image of [images[0], images[2]]) {
+      assert.deepEqual(
+        [idNoOf(image).value, idNoOf(image).score, idNoOf(image).note, idNoOf(image).inferred],
+        [ID, 30, 'Toplu yüklemeden çıkarıldı — doğrula', true],
+      );
+      assert.equal(image.status, 'extracted');
+    }
+    assert.deepEqual([idNoOf(images[1]).value, idNoOf(images[1]).inferred], [ID, false]);
+
+    // The operator approves each photo as shown.
+    let device;
+    for (const image of images) {
+      const fields = Object.fromEntries(image.fields.filter((f) => f.value != null).map((f) => [f.key, f.value]));
+      const res = await fetch(`${baseUrl}/devices/commit`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ imageId: image.id, deviceType: 'circuit_breaker', fields }),
+      });
+      assert.equal(res.status, 200);
+      device = (await res.json()).device;
+    }
+    const [{ n }] = await dataSource.query('SELECT COUNT(*) AS n FROM devices WHERE mergeKey = @0', [ID]);
+    assert.equal(n, 1);
+    assert.equal(device.yellowLabel, '-QA4 -LBB04');
+    assert.deepEqual([device.complete, device.missingFields], [true, []]);
+  });
+
+  it('makes no guess with two different ID Nos and takes back an earlier suggestion', async () => {
+    const images = await uploadBatch([side('OE/260000000802'), front, side('OE/260000000803')]);
+    assert.deepEqual(
+      [idNoOf(images[1]).value, idNoOf(images[1]).inferred, idNoOf(images[1]).note],
+      [null, false, 'Birlikte yüklenenlerde birden fazla ID No okundu — cihazı seç'],
+    );
+  });
+
+  it('leaves a batch without any ID No alone, and refuses a malformed batch id', async () => {
+    const images = await uploadBatch([front, front]);
+    assert.ok(images.every((i) => idNoOf(i).value === null && !idNoOf(i).inferred));
+
+    const res = await upload({ bytes: await makeImage.goodJpeg(), ...target, uploadBatch: 'not-a-uuid' });
+    await expectError(res, 400, 'INVALID_UPLOAD_BATCH');
   });
 });

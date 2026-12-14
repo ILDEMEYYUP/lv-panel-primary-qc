@@ -236,6 +236,19 @@ ix-card {
   border-top: 1px solid var(--si-sys-color-border-4);
 }
 
+/* "Birlikte yüklenen … aynı cihaza ait sayıldı · Değiştir" above the fields. */
+.batch-assumption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.5rem 1rem;
+  border-left: 3px solid var(--si-sys-color-border-warning);
+  border-radius: var(--si-sys-sizing-border-radius-sm);
+  background: var(--si-sys-color-background-1);
+}
+
 /* Step 1 / 2 / 3: a numbered title with one sentence saying what the part is for. */
 .step-header {
   display: flex;

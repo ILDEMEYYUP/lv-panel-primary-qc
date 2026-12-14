@@ -184,6 +184,11 @@ Adresleme: doğal anahtarı olan kaynak numarasıyla (sipariş, sipariş içinde
   (alanlar ve birleştirme anahtarı: `GET /api/device-types`, tanım: `src/devices/deviceTypes.js`)
 - `orderNo`, `panelNo` — opsiyonel; `panelNo` verilirse `orderNo` zorunlu. Sipariş ve pano önceden kayıtlı olmalı
   (yoksa `404`); yükleme kayıt açmaz.
+- `uploadBatch` — opsiyonel UUID; birlikte seçilen fotoğraflarda aynıdır (değilse `400 INVALID_UPLOAD_BATCH`). Her
+  yüklemeden sonra grup yeniden değerlendirilir (`src/services/batchInference.js`): grupta tam bir farklı geçerli
+  ID No okunduysa, ID No'su olmayan (veya yarım okunmuş) fotoğraflara öneri olarak yazılır — skor 30, not
+  "Toplu yüklemeden çıkarıldı — doğrula", alanda `inferred: true`. Otomatik kaydedilmez, onay bekler. Birden fazla
+  farklı ID No varsa tahmin yapılmaz, önceki öneriler geri alınır; hiç yoksa bir şey yapılmaz.
 
 ```bash
 curl -F "image=@kesici.jpg" -F deviceType=circuit_breaker -F orderNo=7024068125 -F panelNo=10 \

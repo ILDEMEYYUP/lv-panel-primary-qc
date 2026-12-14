@@ -84,6 +84,7 @@ function toRecord(image) {
     panelNo: image.panel?.panelNo ?? null,
     status: image.status,
     deviceId: image.deviceId,
+    uploadBatch: image.uploadBatch?.toLowerCase() ?? null,
     file: {
       name: image.fileName,
       mimeType: image.mimeType,
@@ -109,6 +110,8 @@ function toRecord(image) {
       value: stored.get(key)?.value ?? null,
       score: stored.get(key)?.score ?? null,
       note: stored.get(key)?.note ?? null,
+      // Taken from another photo of the same upload batch, not read on this one.
+      inferred: stored.get(key)?.inferred ?? false,
       reviewStatus: stored.get(key)?.reviewStatus ?? 'pending',
       reviewedValue: stored.get(key)?.reviewedValue ?? null,
     })),

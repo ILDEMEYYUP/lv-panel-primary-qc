@@ -28,6 +28,9 @@ export const Image = new EntitySchema({
     // Fotoğrafın çekildiği yüz: ön yüz / yan yüz / etiket
     face: { type: 'nvarchar', length: 20, nullable: true },
     status: { type: 'nvarchar', length: 20 },
+    // Photos chosen together in one upload (front, back, side of one breaker share it). Lets an ID No read
+    // on one of them stand in for the others (services/batchInference.js).
+    uploadBatch: { type: 'uniqueidentifier', nullable: true },
 
     // Diskte saklanan dosya (WebP)
     fileName: { type: 'nvarchar', length: 100 },
@@ -60,6 +63,7 @@ export const Image = new EntitySchema({
     { name: 'IX_images_deviceId', columns: ['deviceId'] },
     { name: 'IX_images_sha256', columns: ['sha256'] },
     { name: 'IX_images_status', columns: ['status'] },
+    { name: 'IX_images_uploadBatch', columns: ['uploadBatch'] },
   ],
   checks: [{ name: 'CK_images_status', expression: `"status" IN (${statusList})` }],
   relations: {
