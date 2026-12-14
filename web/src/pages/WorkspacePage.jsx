@@ -11,7 +11,7 @@ import {
   IxTypography,
   IxUpload,
 } from '@siemens/ix-react';
-import { iconSearch } from '@siemens/ix-icons/icons';
+import { iconImage, iconSearch } from '@siemens/ix-icons/icons';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { commitDevice } from '../api/devices.js';
@@ -465,7 +465,12 @@ export function WorkspacePage() {
               onRemove={removeRow}
             />
           ) : (
-            <IxTypography textColor="secondary">Bu panoya henüz fotoğraf yüklenmedi.</IxTypography>
+            <IxEmptyState
+              layout="compact"
+              icon={iconImage}
+              header="Bu panoya henüz fotoğraf yüklenmedi"
+              description="Cihaz türünü seç ve fotoğrafı yukarıya sürükle."
+            />
           )}
         </section>
 

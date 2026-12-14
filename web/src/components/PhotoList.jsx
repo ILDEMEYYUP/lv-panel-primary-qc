@@ -1,4 +1,4 @@
-import { IxButton, IxPill, IxSpinner, IxTypography } from '@siemens/ix-react';
+import { IxButton, IxList, IxListItem, IxPill, IxSpinner, IxTypography } from '@siemens/ix-react';
 import { formatSize } from '../lib/format.js';
 import { deviceTypeLabel } from '../lib/labels.js';
 
@@ -6,46 +6,51 @@ import { deviceTypeLabel } from '../lib/labels.js';
 // the operator decides what to do; it is never silently dropped.
 export function PhotoList({ rows, selectedKey, onSelect, onRetake, onRemove }) {
   return (
-    <ul className="photo-list">
-      {rows.map((row) => (
-        <li key={row.key}>
-          {row.status === 'uploaded' ? (
-            <button
-              type="button"
-              className={`photo-row${row.key === selectedKey ? ' selected' : ''}`}
-              aria-pressed={row.key === selectedKey}
-              onClick={() => onSelect(row.key)}
-            >
+    <IxList variant="filled" itemGap="sm">
+      {rows.map((row) =>
+        row.status === 'uploaded' ? (
+          <IxListItem
+            key={row.key}
+            active
+            selected={row.key === selectedKey}
+            // Native events, not itemClick: iX 6.1 drops itemClick when any ancestor has a tabindex, and
+            // ix-application's own <main tabindex="-1"> is one. The item handles Enter/Space itself without
+            // a click, so the keys are listened to as well.
+            onClick={() => onSelect(row.key)}
+            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onSelect(row.key)}
+          >
+            <span className="photo-row">
               <Thumbnail src={row.image.file.url} />
               <PhotoText
                 name={row.image.original.name}
                 detail={`${deviceTypeLabel(row.image.deviceType)} · ${formatSize(row.image.original.size)}`}
               />
               <StatusPill status={row.image.status} />
-            </button>
-          ) : (
-            <div className={`photo-row ${row.status}`}>
+            </span>
+          </IxListItem>
+        ) : (
+          <IxListItem key={row.key}>
+            <span className="photo-row">
               <Thumbnail src={row.previewUrl} />
               <PhotoText name={row.name} detail={rowDetail(row)} detailColor={row.status === 'failed' ? 'warning' : 'secondary'} />
-              {row.status === 'uploading' || row.status === 'loading' ? (
-                <IxSpinner size="sm" />
-              ) : row.status === 'failed' ? (
-                <div className="photo-actions">
-                  {row.retake && (
-                    <IxButton variant="secondary" onClick={() => onRetake(row.key)}>
-                      Yeniden çek
-                    </IxButton>
-                  )}
-                  <IxButton variant="tertiary" onClick={() => onRemove(row.key)}>
-                    Kaldır
+              {(row.status === 'uploading' || row.status === 'loading') && <IxSpinner size="sm" />}
+            </span>
+            {row.status === 'failed' && (
+              <span slot="action" className="photo-actions">
+                {row.retake && (
+                  <IxButton variant="secondary" onClick={() => onRetake(row.key)}>
+                    Yeniden çek
                   </IxButton>
-                </div>
-              ) : null}
-            </div>
-          )}
-        </li>
-      ))}
-    </ul>
+                )}
+                <IxButton variant="tertiary" onClick={() => onRemove(row.key)}>
+                  Kaldır
+                </IxButton>
+              </span>
+            )}
+          </IxListItem>
+        ),
+      )}
+    </IxList>
   );
 }
 

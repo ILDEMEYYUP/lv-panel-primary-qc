@@ -1,4 +1,4 @@
-import { IxButton, IxFieldLabel, IxInput, IxTypography } from '@siemens/ix-react';
+import { IxButton, IxCard, IxCardContent, IxFieldLabel, IxInput, IxTypography } from '@siemens/ix-react';
 import { useRef } from 'react';
 import { deviceTypeLabel, fieldExample, fieldLabel } from '../lib/labels.js';
 import { scoreExplanation, scoreLevel } from '../lib/score.js';
@@ -51,41 +51,43 @@ export function FieldsPanel({ deviceType, image, values, onChange, fieldErrors, 
               : null}
       </IxTypography>
 
-      <div className="card fields">
-        {deviceType.fields.map((definition, index) => {
-          const field = extracted.get(definition.key) ?? { ...definition, value: null, score: null, note: null };
-          const serverError = fieldErrors?.[definition.key];
-          const level = serverError ? 'danger' : scored ? scoreLevel(field.score) : 'none';
-          const explanation = serverError ?? (scored ? scoreExplanation(field) : null);
-          const inputId = `field-${definition.key}`;
-          const required = definition.key === deviceType.mergeKey;
-          const example = fieldExample(deviceType.key, definition.key);
-          return (
-            <div className="field" key={definition.key}>
-              <IxFieldLabel htmlFor={inputId} required={required}>
-                {fieldLabel(definition.key, definition.label)}
-              </IxFieldLabel>
-              <div className="field-row">
-                <IxInput
-                  ref={(el) => (inputs.current[definition.key] = el)}
-                  id={inputId}
-                  className={`field-input${INPUT_STATE[level] ? ` ${INPUT_STATE[level]}` : ''}`}
-                  required={required}
-                  value={shownValue(definition.key)}
-                  placeholder={example && `ör. ${example}`}
-                  helperText={level === 'none' ? (explanation ?? undefined) : undefined}
-                  warningText={level === 'warning' ? explanation : undefined}
-                  invalidText={level === 'danger' ? explanation : undefined}
-                  onValueChange={(e) => onChange(definition.key, e.detail)}
-                  // Enter on the last field submits: the operator's hands stay on the keyboard.
-                  onKeyDown={index === lastIndex ? (e) => e.key === 'Enter' && submit() : undefined}
-                />
-                {scored && <ScoreBadge score={field.score} />}
+      <IxCard>
+        <IxCardContent className="fields">
+          {deviceType.fields.map((definition, index) => {
+            const field = extracted.get(definition.key) ?? { ...definition, value: null, score: null, note: null };
+            const serverError = fieldErrors?.[definition.key];
+            const level = serverError ? 'danger' : scored ? scoreLevel(field.score) : 'none';
+            const explanation = serverError ?? (scored ? scoreExplanation(field) : null);
+            const inputId = `field-${definition.key}`;
+            const required = definition.key === deviceType.mergeKey;
+            const example = fieldExample(deviceType.key, definition.key);
+            return (
+              <div className="field" key={definition.key}>
+                <IxFieldLabel htmlFor={inputId} required={required}>
+                  {fieldLabel(definition.key, definition.label)}
+                </IxFieldLabel>
+                <div className="field-row">
+                  <IxInput
+                    ref={(el) => (inputs.current[definition.key] = el)}
+                    id={inputId}
+                    className={`field-input${INPUT_STATE[level] ? ` ${INPUT_STATE[level]}` : ''}`}
+                    required={required}
+                    value={shownValue(definition.key)}
+                    placeholder={example && `ör. ${example}`}
+                    helperText={level === 'none' ? (explanation ?? undefined) : undefined}
+                    warningText={level === 'warning' ? explanation : undefined}
+                    invalidText={level === 'danger' ? explanation : undefined}
+                    onValueChange={(e) => onChange(definition.key, e.detail)}
+                    // Enter on the last field submits: the operator's hands stay on the keyboard.
+                    onKeyDown={index === lastIndex ? (e) => e.key === 'Enter' && submit() : undefined}
+                  />
+                  {scored && <ScoreBadge score={field.score} />}
+                </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </IxCardContent>
+      </IxCard>
 
       <IxTypography format="body-sm" textColor="secondary">
         {[

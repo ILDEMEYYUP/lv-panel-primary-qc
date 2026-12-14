@@ -1,5 +1,7 @@
 import {
   IxButton,
+  IxCard,
+  IxCardContent,
   IxContent,
   IxContentHeader,
   IxEmptyState,
@@ -8,7 +10,7 @@ import {
   IxSpinner,
   IxTypography,
 } from '@siemens/ix-react';
-import { iconReportText, iconSearch } from '@siemens/ix-icons/icons';
+import { iconPlus, iconReportText, iconSearch } from '@siemens/ix-icons/icons';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { createPanel, getOrder, listPanels } from '../api/orders.js';
@@ -85,12 +87,16 @@ export function OrderPage() {
       ) : (
         <>
           {panels.length === 0 && (
-            <IxTypography textColor="secondary" className="empty-text">
-              Bu siparişte henüz pano yok. Panoları aşağıdan PL sırasıyla ekle.
-            </IxTypography>
+            <IxEmptyState
+              className="empty-state"
+              layout="compact"
+              icon={iconPlus}
+              header="Bu siparişte henüz pano yok"
+              description="Panoları aşağıdan PL sırasıyla ekle."
+            />
           )}
           <div className="table-wrap" hidden={panels.length === 0}>
-            <table className="data-table">
+            <table className="ix-table data-table">
               <thead>
                 <tr>
                   <th>Pano no</th>
@@ -154,29 +160,31 @@ function NewPanelForm({ orderNo, onCreated }) {
   }
 
   return (
-    <section className="card open-panel">
-      <IxTypography format="h5">Pano ekle</IxTypography>
-      {error && (
-        <IxMessageBar type="danger" onClosedChange={() => setError(null)}>
-          {error}
-        </IxMessageBar>
-      )}
-      <form className="open-panel-form" noValidate onSubmit={submit}>
-        <IxInput
-          label="Pano no"
-          placeholder="ör. 11 veya 15.MA001"
-          value={panelNo}
-          className={fieldError ? 'ix-invalid' : undefined}
-          invalidText={fieldError}
-          onValueChange={(e) => {
-            setPanelNo(e.detail);
-            setFieldError(null);
-          }}
-        />
-        <IxButton type="submit" variant="secondary" disabled={!panel} loading={submitting}>
-          Pano ekle
-        </IxButton>
-      </form>
-    </section>
+    <IxCard className="open-panel">
+      <IxCardContent>
+        <IxTypography format="h5">Pano ekle</IxTypography>
+        {error && (
+          <IxMessageBar type="danger" onClosedChange={() => setError(null)}>
+            {error}
+          </IxMessageBar>
+        )}
+        <form className="open-panel-form" noValidate onSubmit={submit}>
+          <IxInput
+            label="Pano no"
+            placeholder="ör. 11 veya 15.MA001"
+            value={panelNo}
+            className={fieldError ? 'ix-invalid' : undefined}
+            invalidText={fieldError}
+            onValueChange={(e) => {
+              setPanelNo(e.detail);
+              setFieldError(null);
+            }}
+          />
+          <IxButton type="submit" variant="secondary" disabled={!panel} loading={submitting}>
+            Pano ekle
+          </IxButton>
+        </form>
+      </IxCardContent>
+    </IxCard>
   );
 }

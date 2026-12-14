@@ -1,13 +1,16 @@
 import {
   IxButton,
+  IxCard,
+  IxCardContent,
   IxContent,
   IxContentHeader,
+  IxEmptyState,
   IxInput,
   IxMessageBar,
   IxSpinner,
   IxTypography,
 } from '@siemens/ix-react';
-import { iconPlus } from '@siemens/ix-icons/icons';
+import { iconPlus, iconSearch } from '@siemens/ix-icons/icons';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { isAbort } from '../api/client.js';
@@ -80,12 +83,16 @@ export function OrdersPage() {
           <IxSpinner />
         </div>
       ) : orders.length === 0 ? (
-        <IxTypography textColor="secondary" className="empty-text">
-          {q.trim() ? `"${q.trim()}" ile eşleşen sipariş yok.` : 'Henüz sipariş yok.'}
-        </IxTypography>
+        <IxEmptyState
+          className="empty-state"
+          layout="compact"
+          icon={q.trim() ? iconSearch : iconPlus}
+          header={q.trim() ? `"${q.trim()}" ile eşleşen sipariş yok` : 'Henüz sipariş yok'}
+          description={q.trim() ? 'Sipariş numarasını veya müşteri adını kontrol et.' : '"Yeni sipariş" ile ilk siparişi ekle.'}
+        />
       ) : (
         <div className={`table-wrap${loading ? ' refreshing' : ''}`}>
-          <table className="data-table">
+          <table className="ix-table data-table">
             <thead>
               <tr>
                 <th>Sipariş no</th>
@@ -171,31 +178,33 @@ function NewOrderForm({ onCreated, onCancel }) {
   );
 
   return (
-    <section className="card open-panel page-message">
-      <IxTypography format="h5">Yeni sipariş</IxTypography>
-      <IxTypography format="body-sm" textColor="secondary">
-        Müşteri ve pano tipi rapor başlığına yazılır. Panolar sipariş kaydedildikten sonra sipariş sayfasından eklenir.
-      </IxTypography>
-      {error && (
-        <IxMessageBar type="danger" onClosedChange={() => setError(null)}>
-          {error}
-        </IxMessageBar>
-      )}
-      <form className="open-panel-form" onSubmit={submit} noValidate>
-        {input('orderNo', 'Sipariş no', { required: true, placeholder: '7024064429' })}
-        {input('customer', 'Müşteri', { required: true })}
-        {input('cubicleType', 'Pano tipi', { required: true, placeholder: 'S8 SIVACON' })}
-        {input('controlledBy', 'Kontrol eden')}
-        <span className="message-actions">
-          <IxButton type="submit" loading={submitting}>
-            Kaydet
-          </IxButton>
-          <IxButton variant="tertiary" disabled={submitting} onClick={onCancel}>
-            Vazgeç
-          </IxButton>
-        </span>
-      </form>
-    </section>
+    <IxCard className="open-panel page-message">
+      <IxCardContent>
+        <IxTypography format="h5">Yeni sipariş</IxTypography>
+        <IxTypography format="body-sm" textColor="secondary">
+          Müşteri ve pano tipi rapor başlığına yazılır. Panolar sipariş kaydedildikten sonra sipariş sayfasından eklenir.
+        </IxTypography>
+        {error && (
+          <IxMessageBar type="danger" onClosedChange={() => setError(null)}>
+            {error}
+          </IxMessageBar>
+        )}
+        <form className="open-panel-form" onSubmit={submit} noValidate>
+          {input('orderNo', 'Sipariş no', { required: true, placeholder: '7024064429' })}
+          {input('customer', 'Müşteri', { required: true })}
+          {input('cubicleType', 'Pano tipi', { required: true, placeholder: 'S8 SIVACON' })}
+          {input('controlledBy', 'Kontrol eden')}
+          <span className="message-actions">
+            <IxButton type="submit" loading={submitting}>
+              Kaydet
+            </IxButton>
+            <IxButton variant="tertiary" disabled={submitting} onClick={onCancel}>
+              Vazgeç
+            </IxButton>
+          </span>
+        </form>
+      </IxCardContent>
+    </IxCard>
   );
 }
 
@@ -215,32 +224,34 @@ function OpenPanelForm({ onOpen }) {
   }
 
   return (
-    <section className="card open-panel">
-      <IxTypography format="h5">Pano etiketinden aç</IxTypography>
-      <IxTypography format="body-sm" textColor="secondary">
-        Pano etiketindeki sipariş ve pano numarasını gir. Kayıtlı olmayan sipariş önce "Yeni sipariş" ile eklenir.
-      </IxTypography>
-      <form className="open-panel-form" onSubmit={submit} noValidate>
-        <IxInput
-          label="Sipariş no"
-          value={orderNo}
-          required
-          className={submitted && orderError ? 'ix-invalid' : undefined}
-          invalidText={orderError}
-          onValueChange={(e) => setOrderNo(e.detail)}
-        />
-        <IxInput
-          label="Pano no"
-          value={panelNo}
-          required
-          className={submitted && !panel ? 'ix-invalid' : undefined}
-          invalidText="Pano no gerekli"
-          onValueChange={(e) => setPanelNo(e.detail)}
-        />
-        <IxButton type="submit" variant="secondary">
-          Çalışma alanını aç
-        </IxButton>
-      </form>
-    </section>
+    <IxCard className="open-panel">
+      <IxCardContent>
+        <IxTypography format="h5">Pano etiketinden aç</IxTypography>
+        <IxTypography format="body-sm" textColor="secondary">
+          Pano etiketindeki sipariş ve pano numarasını gir. Kayıtlı olmayan sipariş önce "Yeni sipariş" ile eklenir.
+        </IxTypography>
+        <form className="open-panel-form" onSubmit={submit} noValidate>
+          <IxInput
+            label="Sipariş no"
+            value={orderNo}
+            required
+            className={submitted && orderError ? 'ix-invalid' : undefined}
+            invalidText={orderError}
+            onValueChange={(e) => setOrderNo(e.detail)}
+          />
+          <IxInput
+            label="Pano no"
+            value={panelNo}
+            required
+            className={submitted && !panel ? 'ix-invalid' : undefined}
+            invalidText="Pano no gerekli"
+            onValueChange={(e) => setPanelNo(e.detail)}
+          />
+          <IxButton type="submit" variant="secondary">
+            Çalışma alanını aç
+          </IxButton>
+        </form>
+      </IxCardContent>
+    </IxCard>
   );
 }

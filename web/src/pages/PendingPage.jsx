@@ -43,7 +43,7 @@ export function PendingPage() {
         <IxEmptyState icon={iconSuccess} header="Onay bekleyen fotoğraf yok" description="Tüm fotoğraflar onaylandı." />
       ) : (
         <div className="table-wrap">
-          <table className="data-table">
+          <table className="ix-table data-table">
             <thead>
               <tr>
                 <th>Fotoğraf</th>
