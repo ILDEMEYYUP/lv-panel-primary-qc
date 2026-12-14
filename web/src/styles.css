@@ -22,8 +22,12 @@ ix-card {
   box-sizing: border-box;
 }
 
-.not-available {
-  margin-top: 2rem;
+/* Report: the two file buttons are the whole screen. */
+.report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
 }
 
 .page-message {
