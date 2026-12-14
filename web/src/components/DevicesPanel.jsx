@@ -1,5 +1,5 @@
 import { IxButton, IxCheckbox, IxEmptyState, IxPill, IxTypography } from '@siemens/ix-react';
-import { iconSearch } from '@siemens/ix-icons/icons';
+import { iconCheckboxes, iconSearch } from '@siemens/ix-icons/icons';
 import { useState } from 'react';
 import { deviceTypeLabel, fieldLabel } from '../lib/labels.js';
 import { StepHeader } from './StepHeader.jsx';
@@ -29,7 +29,12 @@ export function DevicesPanel({ devices, deviceTypes, assignPhoto = null, assigni
         )}
       </StepHeader>
       {devices.length === 0 ? (
-        <IxTypography textColor="secondary">Bu panoda henüz kayıtlı cihaz yok. Onaylanan fotoğraflar cihaz kaydı açar.</IxTypography>
+        <IxEmptyState
+          layout="compact"
+          icon={iconCheckboxes}
+          header="Henüz onaylanmış cihaz yok"
+          description="Fotoğrafları 2. adımda onayladıkça cihaz kayıtları burada oluşur."
+        />
       ) : (
         <>
           <IxCheckbox

@@ -530,32 +530,35 @@ export function WorkspacePage() {
             onChange={(e) => e.target.files[0] && uploadFiles([e.target.files[0]], retakeKey.current)}
           />
 
-          <PhotoViewer
-            key={selected?.key ?? 'none'}
-            src={selected?.image.file.url}
-            alt={selected ? `Seçili fotoğraf: ${selected.image.original.name}` : ''}
-          />
-
-          <IxTypography format="h5">
-            Bu panoda yüklenenler · {uploadedCount} fotoğraf
-            {awaitingCount > 0 && ` · ${awaitingCount} onay bekliyor`}
-          </IxTypography>
           {loading ? (
             <IxSpinner size="sm" />
           ) : rows.length > 0 ? (
-            <PhotoList
-              rows={rows}
-              selectedKey={selectedKey}
-              onSelect={selectPhoto}
-              onRetake={startRetake}
-              onRemove={removeRow}
-            />
+            <>
+              <PhotoViewer
+                key={selected?.key ?? 'none'}
+                src={selected?.image.file.url}
+                alt={selected ? `Seçili fotoğraf: ${selected.image.original.name}` : ''}
+              />
+
+              <IxTypography format="h5">
+                Bu panoda yüklenenler · {uploadedCount} fotoğraf
+                {awaitingCount > 0 && ` · ${awaitingCount} onay bekliyor`}
+              </IxTypography>
+              <PhotoList
+                rows={rows}
+                selectedKey={selectedKey}
+                onSelect={selectPhoto}
+                onRetake={startRetake}
+                onRemove={removeRow}
+              />
+            </>
           ) : (
+            // No photo yet: one instruction instead of an empty preview and an empty list.
             <IxEmptyState
-              layout="compact"
+              className="empty-state"
               icon={iconImage}
-              header="Bu panoya henüz fotoğraf yüklenmedi"
-              description="Cihaz türünü seç ve fotoğrafı yukarıya sürükle."
+              header="Başlamak için kesicinin fotoğraflarını yükle."
+              description="Fotoğrafları yukarıdaki kutuya sürükle ya da “Dosya seç”e bas. Ön, arka ve yan yüz birlikte seçilebilir."
             />
           )}
         </section>
