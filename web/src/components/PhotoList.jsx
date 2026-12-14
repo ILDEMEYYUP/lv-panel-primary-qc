@@ -2,11 +2,12 @@ import { IxButton, IxList, IxListItem, IxPill, IxSpinner, IxTypography } from '@
 import { formatSize } from '../lib/format.js';
 import { deviceTypeLabel } from '../lib/labels.js';
 
-// Photos uploaded to the current panel. A rejected photo stays in the list with its reason so
-// the operator decides what to do; it is never silently dropped.
+// Photos uploaded to the current panel, as a compact strip of fixed height that scrolls on its own, so the
+// large preview above it stays in view. A rejected photo stays in the list with its reason so the operator
+// decides what to do; it is never silently dropped.
 export function PhotoList({ rows, selectedKey, onSelect, onRetake, onRemove }) {
   return (
-    <IxList variant="filled" itemGap="sm">
+    <IxList className="photo-strip" variant="filled" itemGap="sm">
       {rows.map((row) =>
         row.status === 'uploaded' ? (
           <IxListItem

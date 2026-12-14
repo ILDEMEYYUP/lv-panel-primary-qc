@@ -93,10 +93,15 @@ ix-card {
   min-width: 0;
 }
 
+/* ix-list scrolls its own content up to its max-height: about four rows. */
+.photo-strip {
+  max-height: 17rem;
+}
+
 .photo-thumb {
   flex: none;
-  width: 4rem;
-  height: 4rem;
+  width: 2.75rem;
+  height: 2.75rem;
   overflow: hidden;
   border-radius: var(--si-sys-sizing-border-radius-xs);
   background: var(--si-sys-color-background-3);
@@ -170,6 +175,52 @@ ix-card {
 
 .actions-primary {
   flex: 1;
+}
+
+/* Large preview of the selected photo; zoom and pan happen inside the frame. */
+.photo-viewer-frame {
+  position: relative;
+  height: clamp(20rem, 55vh, 40rem);
+  overflow: hidden;
+  border-radius: var(--si-sys-sizing-border-radius-sm);
+  background: var(--si-sys-color-background-1);
+  cursor: zoom-in;
+  touch-action: none;
+  user-select: none;
+}
+
+.photo-viewer-frame.zoomed {
+  cursor: grab;
+}
+
+.photo-viewer-frame img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  transform-origin: 0 0;
+}
+
+.photo-viewer.empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 8rem;
+  border-radius: var(--si-sys-sizing-border-radius-sm);
+  background: var(--si-sys-color-background-1);
+}
+
+.photo-viewer-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.25rem;
+}
+
+.photo-viewer-buttons {
+  display: flex;
+  gap: 0.25rem;
 }
 
 /* Devices of the panel: a full-width section under the two columns. */

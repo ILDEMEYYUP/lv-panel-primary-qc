@@ -20,6 +20,7 @@ import { getPanel, listPanelDevices, listPanelImages } from '../api/orders.js';
 import { DevicesPanel } from '../components/DevicesPanel.jsx';
 import { FieldsPanel } from '../components/FieldsPanel.jsx';
 import { PhotoList } from '../components/PhotoList.jsx';
+import { PhotoViewer } from '../components/PhotoViewer.jsx';
 import {
   deviceTypeLabel,
   errorText,
@@ -488,6 +489,12 @@ export function WorkspacePage() {
             capture="environment"
             hidden
             onChange={(e) => e.target.files[0] && uploadFiles([e.target.files[0]], retakeKey.current)}
+          />
+
+          <PhotoViewer
+            key={selected?.key ?? 'none'}
+            src={selected?.image.file.url}
+            alt={selected ? `Seçili fotoğraf: ${selected.image.original.name}` : ''}
           />
 
           <IxTypography format="h5">Bu panoda yüklenenler ({uploadedCount})</IxTypography>
