@@ -12,6 +12,7 @@ import { useRef } from 'react';
 import { deviceTypeLabel, fieldExample, fieldLabel } from '../lib/labels.js';
 import { scoreExplanation, scoreLevel } from '../lib/score.js';
 import { ScoreBadge } from './ScoreBadge.jsx';
+import { StepHeader } from './StepHeader.jsx';
 
 // The form always follows the selected device type's definition from the API. With a photo
 // selected, its extracted values and scores fill the form; without one, values are typed by hand.
@@ -56,12 +57,15 @@ export function FieldsPanel({
 
   return (
     <>
-      <div className="column-title">
-        <IxTypography format="h4">{image ? 'Okunan alanlar' : 'Alanlar'}</IxTypography>
+      <StepHeader
+        step={2}
+        title="Okunanları doğrula"
+        description="Sistem alanları okudu. Yeşil skor yüksek güven, kırmızı düşük güven demek. Kontrol et, gerekirse düzelt, onayla."
+      >
         <IxTypography format="body-sm" textColor="secondary">
           {deviceTypeLabel(deviceType.key, deviceType.label)}
         </IxTypography>
-      </div>
+      </StepHeader>
 
       <IxTypography format="body-sm" textColor={reviewed ? 'success' : 'secondary'}>
         {reviewed

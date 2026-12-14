@@ -1,7 +1,8 @@
-import { IxBlind, IxButton, IxCheckbox, IxEmptyState, IxPill, IxTypography } from '@siemens/ix-react';
+import { IxButton, IxCheckbox, IxEmptyState, IxPill, IxTypography } from '@siemens/ix-react';
 import { iconSearch } from '@siemens/ix-icons/icons';
 import { useState } from 'react';
 import { deviceTypeLabel, fieldLabel } from '../lib/labels.js';
+import { StepHeader } from './StepHeader.jsx';
 
 // The devices already recorded in this panel, one table per device type. The merge key comes first: the
 // operator recognises a device by its ID No. A device is "eksik" while a field the PL report needs is empty
@@ -14,11 +15,18 @@ export function DevicesPanel({ devices, deviceTypes, assignType = null, assignin
   const types = deviceTypes.filter((type) => shown.some((d) => d.deviceType === type.key));
 
   return (
-    <IxBlind
-      className="devices-panel"
-      label={`Bu panodaki cihazlar (${devices.length})`}
-      sublabel={incompleteCount > 0 ? `${incompleteCount} eksik` : undefined}
-    >
+    <section className="devices-panel">
+      <StepHeader
+        step={3}
+        title={`Bu panodaki cihazlar (${devices.length})`}
+        description="Onayladığın fotoğraflardan oluşan cihaz kayıtları. Rapora bunlar girer."
+      >
+        {incompleteCount > 0 && (
+          <IxTypography format="body-sm" textColor="warning">
+            {incompleteCount} eksik
+          </IxTypography>
+        )}
+      </StepHeader>
       {devices.length === 0 ? (
         <IxTypography textColor="secondary">Bu panoda henüz kayıtlı cihaz yok. Onaylanan fotoğraflar cihaz kaydı açar.</IxTypography>
       ) : (
@@ -45,7 +53,7 @@ export function DevicesPanel({ devices, deviceTypes, assignType = null, assignin
           )}
         </>
       )}
-    </IxBlind>
+    </section>
   );
 }
 

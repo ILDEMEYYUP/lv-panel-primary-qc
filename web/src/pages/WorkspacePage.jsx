@@ -22,6 +22,7 @@ import { FieldsPanel } from '../components/FieldsPanel.jsx';
 import { PageBreadcrumb } from '../components/PageBreadcrumb.jsx';
 import { PhotoList } from '../components/PhotoList.jsx';
 import { PhotoViewer } from '../components/PhotoViewer.jsx';
+import { StepHeader } from '../components/StepHeader.jsx';
 import {
   deviceTypeLabel,
   errorText,
@@ -461,7 +462,11 @@ export function WorkspacePage() {
 
       <div className="workspace">
         <section className="workspace-column">
-          <IxTypography format="h4">Fotoğraf yükle</IxTypography>
+          <StepHeader
+            step={1}
+            title="Fotoğraf yükle"
+            description="Kesicinin ön, arka ve yan yüzünü birlikte seçebilirsin."
+          />
 
           <IxSelect
             label="Cihaz türü"
