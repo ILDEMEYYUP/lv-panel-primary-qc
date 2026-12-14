@@ -9,6 +9,7 @@ import {
   IxSpinner,
   IxTypography,
   IxUpload,
+  showToast,
 } from '@siemens/ix-react';
 import { iconImage, iconSearch } from '@siemens/ix-icons/icons';
 import { useEffect, useRef, useState } from 'react';
@@ -272,11 +273,19 @@ export function WorkspacePage() {
       setRows(nextRows);
       setDrafts((current) => ({ ...current, [row.key]: undefined }));
       // The request is kept: "Yeniyi yaz" sends it again for one conflicting field.
-      setResult({
-        ...outcome,
-        request: { imageId: row.image.id, deviceType: row.image.deviceType, fields, deviceId },
-        kept: [],
-      });
+      // A clean approval is a toast: nothing to decide. Conflicts stay on the page as a message bar
+      // with the Kayıtlıyı tut / Yeniyi yaz buttons.
+      if (outcome.conflicts.length === 0) {
+        const { title, detail } = commitSummary({ ...outcome, kept: [] });
+        setResult(null);
+        showToast({ type: 'success', title, message: detail });
+      } else {
+        setResult({
+          ...outcome,
+          request: { imageId: row.image.id, deviceType: row.image.deviceType, fields, deviceId },
+          kept: [],
+        });
+      }
       notifyPendingChanged();
       refreshDevices();
       const next = nextPendingKey(nextRows, row.key);
@@ -572,22 +581,30 @@ function LabelMismatch({ mismatches, onOpenRead, onKeepSelected }) {
   );
 }
 
+// "Yeni cihaz kaydedildi: OE/…" and what was written, kept or overwritten.
+function commitSummary({ device, created, moved, filled, overwritten, kept }) {
+  const labels = (keys) => keys.map((key) => fieldLabel(key)).join(', ');
+  const title = `${created ? 'Yeni cihaz kaydedildi' : moved ? 'Cihaz bu panoya taşındı' : 'Mevcut cihaza eklendi'}: ${device.mergeKey}`;
+  const detail = [
+    filled.length ? `yazılan: ${labels(filled)}` : 'yeni değer yok',
+    overwritten.length > 0 && `yenisi yazılan: ${labels(overwritten)}`,
+    kept.length > 0 && `kayıtlısı tutulan: ${labels(kept)}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return { title, detail };
+}
+
 // What the approval did: values written to the device, and values that disagree with what the
 // device already had. Conflicts were not written; the operator keeps the recorded value or writes
 // the new one, field by field.
 function CommitResult({ result, resolvingKey, onKeep, onOverwrite, onClose }) {
-  const { device, created, moved, filled, overwritten, kept, conflicts } = result;
-  const labels = (keys) => keys.map((key) => fieldLabel(key)).join(', ');
-  const what = `${created ? 'Yeni cihaz kaydedildi' : moved ? 'Cihaz bu panoya taşındı' : 'Mevcut cihaza eklendi'}: ${device.mergeKey}`;
-  const parts = [
-    filled.length ? `yazılan: ${labels(filled)}` : 'yeni değer yok',
-    overwritten.length > 0 && `yenisi yazılan: ${labels(overwritten)}`,
-    kept.length > 0 && `kayıtlısı tutulan: ${labels(kept)}`,
-  ].filter(Boolean);
+  const { conflicts } = result;
+  const { title, detail } = commitSummary(result);
   return (
     <IxMessageBar type={conflicts.length ? 'warning' : 'success'} className="page-message" onClosedChange={onClose}>
       <div>
-        {what} · {parts.join(' · ')}
+        {title} · {detail}
       </div>
       {conflicts.length > 0 && (
         <div className="conflicts">
