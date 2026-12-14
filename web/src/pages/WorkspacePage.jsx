@@ -119,7 +119,7 @@ export function WorkspacePage() {
   }, []);
 
   const loading = rows === null;
-  const uploading = !!rows?.some((row) => row.status === 'uploading');
+  const uploading = !!rows?.some((row) => ['queued', 'uploading', 'reading'].includes(row.status));
   const uploadedCount = rows?.filter((row) => row.status === 'uploaded').length ?? 0;
   const selected = rows?.find((row) => row.key === selectedKey && row.status === 'uploaded');
   const typeDefinition = deviceTypes.find((type) => type.key === deviceType);
@@ -157,37 +157,60 @@ export function WorkspacePage() {
     setRows((current) => current.map((row) => (row.key === key ? { ...row, ...patch } : row)));
   }
 
-  // Uploads run one at a time so the list fills in the order the files were chosen.
-  // `replaceKey` is the failed row a retake replaces in place.
-  async function uploadFiles(files, replaceKey) {
-    for (const file of files) {
-      const key = crypto.randomUUID();
+  // Every chosen file gets its row at once ("sırada"); the files are then sent and read one at a time, in
+  // the order chosen, so each row shows its own state. A failure stays on its row and the queue carries on.
+  // Files chosen while a batch is running join the end of the queue. `replaceKey` is the failed row a
+  // retake replaces in place.
+  const uploadQueue = useRef(Promise.resolve());
+  function uploadFiles(files, replaceKey) {
+    const batch = [...files].map((file) => {
       const previewUrl = URL.createObjectURL(file);
       previewUrls.current.add(previewUrl);
-      const row = { key, status: 'uploading', name: file.name, size: file.size, previewUrl };
+      return { key: crypto.randomUUID(), file, previewUrl, deviceType };
+    });
+    const queued = batch.map(({ key, file, previewUrl }) => ({
+      key,
+      status: 'queued',
+      name: file.name,
+      size: file.size,
+      previewUrl,
+    }));
+    setRows((current) =>
+      replaceKey
+        ? current.map((r) => (r.key === replaceKey ? queued[0] : r))
+        : [...[...queued].reverse(), ...current],
+    );
+    // Only the first finished photo of a batch is selected: the rest must not pull the form away
+    // from the photo the operator is already checking.
+    batch.forEach((item, index) => {
+      uploadQueue.current = uploadQueue.current.then(() => uploadOne(item, { select: index === 0 }));
+    });
+  }
 
-      setRows((current) =>
-        replaceKey ? current.map((r) => (r.key === replaceKey ? row : r)) : [row, ...current],
-      );
-      replaceKey = null;
-
-      try {
-        const image = await uploadImage({ file, deviceType, orderNo, panelNo });
-        updateRow(key, { status: 'uploaded', image });
-        selectUploaded(key);
-        notifyPendingChanged();
-        if (image.extraction?.status === 'failed') {
-          setUnread((current) => [...current, `${file.name}: ${extractionErrorText(image.extraction.error)}`]);
-        } else if (image.extraction?.error) {
-          // The vision model failed but OCR filled some fields as suggestions.
-          setUnread((current) => [
-            ...current,
-            `${file.name}: ${extractionErrorText(image.extraction.error)} — yalnızca OCR'nin okuduğu alanlar dolduruldu, doğrula`,
-          ]);
-        }
-      } catch (err) {
-        updateRow(key, { status: 'failed', error: errorText(err), retake: isQualityRejection(err) });
+  async function uploadOne({ key, file, deviceType: type }, { select }) {
+    updateRow(key, { status: 'uploading' });
+    try {
+      const image = await uploadImage({
+        file,
+        deviceType: type,
+        orderNo,
+        panelNo,
+        onSent: () => updateRow(key, { status: 'reading' }),
+      });
+      updateRow(key, { status: 'uploaded', image });
+      if (select) selectUploaded(key);
+      notifyPendingChanged();
+      if (image.extraction?.status === 'failed') {
+        setUnread((current) => [...current, `${file.name}: ${extractionErrorText(image.extraction.error)}`]);
+      } else if (image.extraction?.error) {
+        // The vision model failed but OCR filled some fields as suggestions.
+        setUnread((current) => [
+          ...current,
+          `${file.name}: ${extractionErrorText(image.extraction.error)} — yalnızca OCR'nin okuduğu alanlar dolduruldu, doğrula`,
+        ]);
       }
+    } catch (err) {
+      updateRow(key, { status: 'failed', error: errorText(err), retake: isQualityRejection(err) });
     }
   }
 
@@ -451,9 +474,9 @@ export function WorkspacePage() {
             accept=".jpg,.jpeg,.png"
             multiple
             disabled={deviceTypes.length === 0 || loading}
-            state={uploading ? 'LOADING' : 'SELECT_FILE'}
+            // Stays open while the queue runs: more files dropped meanwhile join the end of it.
+            state="SELECT_FILE"
             selectFileText="Fotoğrafı buraya sürükle · JPG, JPEG veya PNG · birden fazla seçilebilir"
-            loadingText="Yükleniyor…"
             i18nUploadFile="Dosya seç"
             i18nUploadDisabled="Cihaz türleri yüklenmeden fotoğraf yüklenemez."
             onFilesChanged={(e) => uploadFiles(e.detail)}

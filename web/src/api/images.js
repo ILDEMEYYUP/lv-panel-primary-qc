@@ -1,4 +1,4 @@
-import { request } from './client.js';
+import { ApiError, request } from './client.js';
 
 export function getDeviceTypes() {
   return request('/api/device-types');
@@ -8,13 +8,29 @@ export function getImage(id) {
   return request(`/api/images/${encodeURIComponent(id)}`);
 }
 
-export function uploadImage({ file, deviceType, orderNo, panelNo }) {
+// XMLHttpRequest, not fetch: its upload events tell when the file has been sent. The server reads the
+// photo before it answers, which can take a minute; onSent lets the screen say "okunuyor" meanwhile.
+export function uploadImage({ file, deviceType, orderNo, panelNo, onSent }) {
   const form = new FormData();
   form.append('image', file);
   form.append('deviceType', deviceType);
   if (orderNo) form.append('orderNo', orderNo);
   if (panelNo) form.append('panelNo', panelNo);
-  return request('/api/images', { method: 'POST', body: form });
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/images');
+    xhr.responseType = 'json';
+    xhr.upload.addEventListener('load', () => onSent?.());
+    xhr.addEventListener('error', () => reject(new ApiError(0, 'NETWORK_ERROR', 'Sunucuya ulaşılamadı.')));
+    xhr.addEventListener('load', () => {
+      const body = xhr.response;
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(body);
+      const { code = 'HTTP_ERROR', message = xhr.statusText } = body?.error ?? {};
+      reject(new ApiError(xhr.status, code, message, body));
+    });
+    xhr.send(form);
+  });
 }
 
 export function getPendingImages({ limit } = {}) {

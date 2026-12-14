@@ -33,7 +33,7 @@ export function PhotoList({ rows, selectedKey, onSelect, onRetake, onRemove }) {
             <span className="photo-row">
               <Thumbnail src={row.previewUrl} />
               <PhotoText name={row.name} detail={rowDetail(row)} detailColor={row.status === 'failed' ? 'warning' : 'secondary'} />
-              {(row.status === 'uploading' || row.status === 'loading') && <IxSpinner size="sm" />}
+              {['uploading', 'reading', 'loading'].includes(row.status) && <IxSpinner size="sm" />}
             </span>
             {row.status === 'failed' && (
               <span slot="action" className="photo-actions">
@@ -68,7 +68,9 @@ export function StatusPill({ status }) {
 
 function rowDetail(row) {
   if (row.status === 'loading') return 'Yükleniyor…';
+  if (row.status === 'queued') return `Sırada · ${formatSize(row.size)}`;
   if (row.status === 'uploading') return `Gönderiliyor · ${formatSize(row.size)}`;
+  if (row.status === 'reading') return 'Okunuyor… bir dakika kadar sürebilir';
   return row.error;
 }
 
