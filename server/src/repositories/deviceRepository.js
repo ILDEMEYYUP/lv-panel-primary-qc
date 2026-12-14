@@ -53,6 +53,25 @@ function toRecord(device) {
   };
 }
 
+// SQL'de aynı kural: d takma adlı cihaz satırı eksikse doğru olan koşul (pano sayımlarında kullanılır).
+// Anahtarlar koddaki sabit tanımlardan gelir, kullanıcı girdisi değildir.
+export const INCOMPLETE_DEVICE_SQL = (() => {
+  const byType = Object.entries(DEVICE_TYPES)
+    .map(([type, definition]) => {
+      const checks = definition.fields
+        .filter((f) => f.reportRequired && f.key !== definition.mergeKey)
+        .map(({ key }) => {
+          if (!/^\w+$/.test(key)) throw new Error(`Unexpected field key ${key}`);
+          return DEVICE_COLUMNS.includes(key)
+            ? `ISNULL(d.${key}, '') = ''`
+            : `NOT EXISTS (SELECT 1 FROM device_fields f WHERE f.deviceId = d.id AND f.[key] = '${key}' AND ISNULL(f.value, '') <> '')`;
+        });
+      return checks.length ? `(d.deviceType = '${type}' AND (${checks.join(' OR ')}))` : null;
+    })
+    .filter(Boolean);
+  return byType.length ? byType.join(' OR ') : '1 = 0';
+})();
+
 // PL raporunda dolu olması beklenen alanlardan boş olanlar (deviceTypes.js: reportRequired).
 // complete: hiç boş yoksa true; türün tanımında işaretli alan yoksa null (eksikliği bilinmez).
 function completeness(device, fields) {

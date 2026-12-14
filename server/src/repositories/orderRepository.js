@@ -3,6 +3,7 @@ import { PENDING_STATUSES } from '../db/entities/Image.js';
 import { Order } from '../db/entities/Order.js';
 import { Panel } from '../db/entities/Panel.js';
 import { isUniqueViolation } from '../errors.js';
+import { INCOMPLETE_DEVICE_SQL } from './deviceRepository.js';
 
 // Sipariş ve pano yalnızca açıkça oluşturulur (aşağıdaki create* ya da seed); yükleme kayıt açmaz.
 // Eşzamanlı iki oluşturmada unique kısıtına takılan taraf null alır, çağıran 409 döner.
@@ -45,10 +46,15 @@ const PANEL_STATS = `
   panelStats AS (
     SELECT p.id, p.orderId, p.panelNo, p.position, p.isEmpty, p.lot, p.panoSira, p.typical, p.createdAt,
            ISNULL(d.deviceCount, 0) AS deviceCount,
+           ISNULL(d.incompleteDeviceCount, 0) AS incompleteDeviceCount,
            ISNULL(i.imageCount, 0) AS imageCount,
            ISNULL(i.pendingCount, 0) AS pendingCount
     FROM panels p
-    LEFT JOIN (SELECT panelId, COUNT(*) AS deviceCount FROM devices GROUP BY panelId) d ON d.panelId = p.id
+    LEFT JOIN (
+      SELECT panelId, COUNT(*) AS deviceCount, SUM(incomplete) AS incompleteDeviceCount
+      FROM (SELECT d.panelId, CASE WHEN ${INCOMPLETE_DEVICE_SQL} THEN 1 ELSE 0 END AS incomplete FROM devices d) dc
+      GROUP BY panelId
+    ) d ON d.panelId = p.id
     LEFT JOIN (
       SELECT panelId, COUNT(*) AS imageCount,
              SUM(CASE WHEN status IN (${pendingList}) THEN 1 ELSE 0 END) AS pendingCount
@@ -163,6 +169,7 @@ function toPanel(row) {
     panoSira: row.panoSira,
     typical: row.typical,
     deviceCount: row.deviceCount,
+    incompleteDeviceCount: row.incompleteDeviceCount,
     imageCount: row.imageCount,
     pendingCount: row.pendingCount,
     status,

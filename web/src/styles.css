@@ -243,6 +243,10 @@ ix-card {
 }
 
 /* Order and panel numbers are codes: monospace, accent coloured, a real link for the keyboard. */
+.inline-text {
+  display: inline;
+}
+
 .code-link,
 .data-table .code {
   font: var(--si-sys-typography-code-lg);

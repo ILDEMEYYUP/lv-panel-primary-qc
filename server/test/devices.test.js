@@ -103,6 +103,14 @@ describe('POST /api/devices/commit — merging photos of one device (§3.2)', ()
     assert.equal(first.body.created, true);
     assert.equal(first.body.device.complete, false);
     assert.deepEqual(first.body.device.missingFields, ['yellowLabel', 'ratedCurrent', 'productCode']);
+    const incompleteInPanel = async () => {
+      const panels = await (await fetch(`${baseUrl}/orders/7024000001/panels`)).json();
+      const devices = await (await fetch(`${baseUrl}/orders/7024000001/panels/11/devices`)).json();
+      return [panels.find((p) => p.panelNo === '11').incompleteDeviceCount, devices.filter((d) => d.complete === false).length];
+    };
+    const [countBefore, listedBefore] = await incompleteInPanel();
+    assert.equal(countBefore, listedBefore);
+    assert.ok(countBefore >= 1);
 
     // Tag/designation come from the yellow label and options are optional: neither is asked for.
     const second = await commit({
@@ -113,6 +121,8 @@ describe('POST /api/devices/commit — merging photos of one device (§3.2)', ()
     assert.equal(second.body.created, false);
     assert.equal(second.body.device.complete, true);
     assert.deepEqual(second.body.device.missingFields, []);
+    // The panel count uses the same rule in SQL.
+    assert.deepEqual(await incompleteInPanel(), [countBefore - 1, listedBefore - 1]);
   });
 
   it('merges a second photo of the same device: one device, empty fields filled', async () => {

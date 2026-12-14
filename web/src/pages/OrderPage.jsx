@@ -100,7 +100,7 @@ export function OrderPage() {
               <thead>
                 <tr>
                   <th>Pano no</th>
-                  <th className="num">Cihaz</th>
+                  <th>Cihaz</th>
                   <th className="num">Fotoğraf</th>
                   <th>Durum</th>
                 </tr>
@@ -115,7 +115,9 @@ export function OrderPage() {
                           {panel.panelNo}
                         </Link>
                       </td>
-                      <td className="num">{panel.deviceCount}</td>
+                      <td>
+                        <DeviceCount count={panel.deviceCount} incomplete={panel.incompleteDeviceCount} />
+                      </td>
                       <td className="num">{panel.imageCount}</td>
                       <td>
                         <ProgressPill status={panel.status} pendingCount={panel.pendingCount} isEmpty={panel.isEmpty} />
@@ -130,6 +132,17 @@ export function OrderPage() {
         </>
       )}
     </IxContent>
+  );
+}
+
+// "3 cihaz · 1 eksik": devices still missing a report field are photographed again before the report.
+function DeviceCount({ count, incomplete }) {
+  if (count === 0) return <IxTypography textColor="secondary">—</IxTypography>;
+  return (
+    <span>
+      {count} cihaz
+      {incomplete > 0 && <IxTypography textColor="warning" className="inline-text">{` · ${incomplete} eksik`}</IxTypography>}
+    </span>
   );
 }
 
