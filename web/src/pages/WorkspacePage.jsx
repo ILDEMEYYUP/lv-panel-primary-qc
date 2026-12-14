@@ -121,6 +121,7 @@ export function WorkspacePage() {
   const loading = rows === null;
   const uploading = !!rows?.some((row) => ['queued', 'uploading', 'reading'].includes(row.status));
   const uploadedCount = rows?.filter((row) => row.status === 'uploaded').length ?? 0;
+  const awaitingCount = rows?.filter((row) => row.status === 'uploaded' && row.image.status !== 'reviewed').length ?? 0;
   const selected = rows?.find((row) => row.key === selectedKey && row.status === 'uploaded');
   const typeDefinition = deviceTypes.find((type) => type.key === deviceType);
   const mismatches =
@@ -505,7 +506,10 @@ export function WorkspacePage() {
             alt={selected ? `Seçili fotoğraf: ${selected.image.original.name}` : ''}
           />
 
-          <IxTypography format="h5">Bu panoda yüklenenler ({uploadedCount})</IxTypography>
+          <IxTypography format="h5">
+            Bu panoda yüklenenler · {uploadedCount} fotoğraf
+            {awaitingCount > 0 && ` · ${awaitingCount} onay bekliyor`}
+          </IxTypography>
           {loading ? (
             <IxSpinner size="sm" />
           ) : rows.length > 0 ? (

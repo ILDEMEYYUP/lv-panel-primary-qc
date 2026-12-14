@@ -90,9 +90,15 @@ ix-card {
   min-width: 0;
 }
 
-/* ix-list scrolls its own content up to its max-height: about four rows. */
+/* ix-list scrolls its own content up to its max-height. Rows have a fixed height and the box holds exactly
+   five of them with the gaps between, so no row is cut in half. */
 .photo-strip {
-  max-height: 17rem;
+  --photo-row-height: 3.375rem;
+  max-height: calc(5 * var(--photo-row-height) + 4 * var(--ix-list--gap--sm));
+}
+
+.photo-strip ix-list-item {
+  height: var(--photo-row-height);
 }
 
 .photo-thumb {
