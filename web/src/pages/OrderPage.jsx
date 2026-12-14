@@ -14,6 +14,7 @@ import { iconPlus, iconReportText, iconSearch } from '@siemens/ix-icons/icons';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { createPanel, getOrder, listPanels } from '../api/orders.js';
+import { PageBreadcrumb } from '../components/PageBreadcrumb.jsx';
 import { ProgressPill } from '../components/ProgressPill.jsx';
 import { errorText, fieldErrorText } from '../lib/labels.js';
 import { panelPath, reportPath } from '../lib/routes.js';
@@ -52,19 +53,21 @@ export function OrderPage() {
 
   return (
     <IxContent>
-      <IxContentHeader
-        slot="header"
-        hasBackButton
-        onBackButtonClick={() => navigate('/orders')}
-        headerTitle={`Sipariş ${orderNo}`}
-        headerSubtitle={subtitle || undefined}
-      >
-        {order && (
-          <IxButton variant="secondary" icon={iconReportText} onClick={() => navigate(reportPath(orderNo))}>
-            Rapor
-          </IxButton>
-        )}
-      </IxContentHeader>
+      <div slot="header">
+        <PageBreadcrumb items={[{ label: 'Siparişler', to: '/orders' }, { label: `Sipariş ${orderNo}` }]} />
+        <IxContentHeader
+          hasBackButton
+          onBackButtonClick={() => navigate('/orders')}
+          headerTitle={`Sipariş ${orderNo}`}
+          headerSubtitle={subtitle || undefined}
+        >
+          {order && (
+            <IxButton variant="secondary" icon={iconReportText} onClick={() => navigate(reportPath(orderNo))}>
+              Rapor
+            </IxButton>
+          )}
+        </IxContentHeader>
+      </div>
 
       {error && (
         <IxMessageBar type="danger" className="page-message" onClosedChange={() => setError(null)}>

@@ -18,6 +18,7 @@ import { getDeviceTypes, getImage, uploadImage } from '../api/images.js';
 import { getPanel, listPanelDevices, listPanelImages } from '../api/orders.js';
 import { DevicesPanel } from '../components/DevicesPanel.jsx';
 import { FieldsPanel } from '../components/FieldsPanel.jsx';
+import { PageBreadcrumb } from '../components/PageBreadcrumb.jsx';
 import { PhotoList } from '../components/PhotoList.jsx';
 import { PhotoViewer } from '../components/PhotoViewer.jsx';
 import {
@@ -344,16 +345,24 @@ export function WorkspacePage() {
     }));
   }
 
+  const crumbs = [
+    { label: 'Siparişler', to: '/orders' },
+    { label: `Sipariş ${orderNo}`, to: orderPath(orderNo) },
+    { label: `Pano ${panelNo}` },
+  ];
+
   if (notFound) {
     return (
       <IxContent>
-        <IxContentHeader
-          slot="header"
-          hasBackButton
-          onBackButtonClick={() => navigate(orderPath(orderNo))}
-          headerSubtitle={`Sipariş ${orderNo}`}
-          headerTitle={`Pano ${panelNo}`}
-        />
+        <div slot="header">
+          <PageBreadcrumb items={crumbs} />
+          <IxContentHeader
+            hasBackButton
+            onBackButtonClick={() => navigate(orderPath(orderNo))}
+            headerSubtitle={`Sipariş ${orderNo}`}
+            headerTitle={`Pano ${panelNo}`}
+          />
+        </div>
         <IxEmptyState
           icon={iconSearch}
           header="Pano bulunamadı"
@@ -365,13 +374,15 @@ export function WorkspacePage() {
 
   return (
     <IxContent>
-      <IxContentHeader
-        slot="header"
-        hasBackButton
-        onBackButtonClick={() => navigate(orderPath(orderNo))}
-        headerSubtitle={[`Sipariş ${orderNo}`, panel?.order.customer].filter(Boolean).join(' · ')}
-        headerTitle={`Pano ${panelNo}`}
-      />
+      <div slot="header">
+        <PageBreadcrumb items={crumbs} />
+        <IxContentHeader
+          hasBackButton
+          onBackButtonClick={() => navigate(orderPath(orderNo))}
+          headerSubtitle={[`Sipariş ${orderNo}`, panel?.order.customer].filter(Boolean).join(' · ')}
+          headerTitle={`Pano ${panelNo}`}
+        />
+      </div>
 
       {error && (
         <IxMessageBar type="danger" className="page-message" onClosedChange={() => setError(null)}>
