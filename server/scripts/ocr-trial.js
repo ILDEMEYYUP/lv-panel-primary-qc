@@ -22,10 +22,10 @@ if (!['service', 'tesseract'].includes(engine)) throw new Error(`Unknown engine:
 // config.js ortam değişkenlerini yüklenirken okur; adres modüllerden önce atanır.
 process.env.OCR_URL ||= 'http://localhost:8001';
 const { readText, terminateOcr } = await import('./tesseract/ocr.js');
-const { readTextFromService } = await import('../src/extraction/ocrService.js');
+const { readDeviceText } = await import('../src/extraction/ocrService.js');
 const { prepareForVision } = await import('../src/extraction/preprocess.js');
 // Servis, yükleme akışındaki gibi görsel modele giden görüntüyü alır.
-const read = engine === 'service' ? async (file) => readTextFromService(await prepareForVision(file)) : readText;
+const read = engine === 'service' ? async (file) => readDeviceText('circuit_breaker', await prepareForVision(file)) : readText;
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const photosDir = path.resolve(scriptsDir, '../../reference/photos');
@@ -46,7 +46,9 @@ for (const name of photos) {
   const result = await read(path.join(photosDir, name));
   const elapsedMs = Math.round(performance.now() - started);
 
-  const settings = result.settings ? `psm${result.settings.psm} thr${result.settings.threshold ?? 'off'} w${result.settings.width}` : '';
+  const settings = result.settings
+    ? `psm${result.settings.psm} thr${result.settings.threshold ?? 'off'} w${result.settings.width}`
+    : result.textlineOrientation ? 'textline-orientation' : '';
   const row = { name, crop: result.crop ?? 'none', rotation: result.rotation ?? '', settings, elapsedMs, rawText: result.rawText ?? '' };
   for (const field of FIELDS) {
     // Alan hem ham metinde hem whitelist'li ikinci okumada aranır.

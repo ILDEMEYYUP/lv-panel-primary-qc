@@ -493,6 +493,28 @@ describe('Second reader (OCR)', () => {
     assert.ok(body.fields.every((f) => !('ocrValue' in f)));
   });
 
+  it('reads again with the line orientation classifier only when the first read found no field value', async () => {
+    const urls = [];
+    const upsideDown = ocrLines('oN-QI', '69000630S062/ ƎO');
+    const upright = ocrLines('ID-No.', 'OE/ 260603600069');
+    respondModel = answer(vision);
+    respondOcr = (req, res) => {
+      urls.push(req.url);
+      (req.url.includes('textline_orientation=true') ? upright : upsideDown)(req, res);
+    };
+    const body = await (await upload({ bytes: await makeImage.goodJpeg() })).json();
+    assert.deepEqual(urls, ['/ocr', '/ocr?textline_orientation=true']);
+    assert.equal(fieldOf(body, 'idNo').score, 100);
+
+    urls.length = 0;
+    respondOcr = (req, res) => {
+      urls.push(req.url);
+      upright(req, res);
+    };
+    await upload({ bytes: await makeImage.goodJpeg() });
+    assert.deepEqual(urls, ['/ocr']);
+  });
+
   it('caps at 45 where OCR read a different pattern-valid value', async () => {
     respondModel = answer(vision);
     respondOcr = ocrLines('OE/260603600060', '1000A');

@@ -30,7 +30,9 @@ def create_engine():
         lang="en",
         use_doc_orientation_classify=True,  # photos may be taken sideways or upside down
         use_doc_unwarping=False,  # labels are flat; unwarping costs time and bends straight text
-        use_textline_orientation=True,  # current transformer labels are printed vertically
+        # Loaded but off by default (see /ocr): the per-line 0/180° classifier (use_angle_cls in PaddleOCR 2.x)
+        # flips short lines such as the plate's "ID-No.", yet it is what reads a label that sits upside down.
+        use_textline_orientation=True,
     )
 
 
@@ -51,7 +53,9 @@ def health():
 
 
 @app.post("/ocr")
-def ocr(image: UploadFile = File(...)):
+def ocr(image: UploadFile = File(...), textline_orientation: bool = False):
+    # textline_orientation=true turns the per-line classifier on for this read; the Node server asks for it
+    # only when the first read found no field value (server/src/extraction/ocrService.js).
     data = image.file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="FILE_TOO_LARGE")
@@ -62,7 +66,7 @@ def ocr(image: UploadFile = File(...)):
 
     started = time.perf_counter()
     with _lock:
-        result = _engine.predict(pixels)[0]
+        result = _engine.predict(pixels, use_textline_orientation=textline_orientation)[0]
     lines = [
         {"text": text, "confidence": round(float(score), 4), "box": [int(v) for v in box]}
         for text, score, box in zip(result["rec_texts"], result["rec_scores"], result["rec_boxes"])

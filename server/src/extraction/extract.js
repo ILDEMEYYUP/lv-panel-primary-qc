@@ -1,7 +1,7 @@
 import { DEVICE_TYPES } from '../devices/deviceTypes.js';
 import { findKnownValues } from '../repositories/catalogueRepository.js';
 import { imageFilePath } from '../services/imageStore.js';
-import { isOcrConfigured, readTextFromService } from './ocrService.js';
+import { isOcrConfigured, readDeviceText } from './ocrService.js';
 import { normalizeValue, parseYellowLabel } from './parsers.js';
 import { prepareForVision } from './preprocess.js';
 import { buildPrompt } from './prompt.js';
@@ -30,7 +30,7 @@ export async function extractImage({ deviceType, orderNo, panelNo, quality, orig
     const image = await prepareForVision(imageFilePath(originalPath));
     const [vision, ocr] = await Promise.allSettled([
       readVision(deviceType, image),
-      isOcrConfigured() ? readTextFromService(image) : Promise.resolve(null),
+      isOcrConfigured() ? readDeviceText(deviceType, image) : Promise.resolve(null),
     ]);
     const answer = vision.status === 'fulfilled' ? vision.value : null;
     const ocrText = ocr.status === 'fulfilled' ? (ocr.value?.rawText ?? null) : null;

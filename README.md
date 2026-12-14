@@ -257,7 +257,10 @@ Orijinal dosya EXIF'i (GPS dahil) korur ve API'den sunulmaz. Veritabanına yazı
 ## İkinci okuyucu (OCR)
 
 `ocr-service/` PaddleOCR'yi tek bir HTTP ucu arkasında çalıştırır (`POST /ocr` → `{ lines: [{ text, confidence, box }] }`,
-`GET /health`). Metin bölgesini kendisi bulur ve sayfa/satır yönünü düzeltir; fotoğraf kırpılmadan gönderilir.
+`GET /health`). Metin bölgesini kendisi bulur ve fotoğrafın yönünü düzeltir; fotoğraf kırpılmadan gönderilir.
+Satır yönü sınıflandırıcısı (`use_angle_cls`) varsayılan olarak kapalıdır, çünkü plakadaki "ID-No." gibi kısa satırları
+ters çeviriyor. İlk okumada hiçbir alana desene uyan aday çıkmazsa (ters duran bir etiket böyle görünür), Node
+resmi sınıflandırıcı açık olarak bir kez daha okutur (`?textline_orientation=true`, `ocrService.js: readDeviceText`).
 Alan eşleştirmesi Node'dadır (`src/extraction/match.js`). Sunucu `OCR_URL` tanımlıysa servisi kullanır; tanımlı
 değilse ya da servis kapalıysa davranış yalnızca görsel modelle olan davranıştır.
 
@@ -291,11 +294,12 @@ karede görünen alanlar puanlanarak:
 | Alan | Beklenen | Birebir | Desene uyan yanlış okuma |
 |---|---|---|---|
 | productCode (3WA / MLFB) | 7 | 5/7 (%71) | 0 |
-| idNo | 15 | 12/15 (%80) | 0 |
+| idNo | 15 | 14/15 (%93) | 0 |
 | ratedCurrent (In) | 11 | 10/11 (%91) | 0 |
 | yellowLabel | 14 | 0/14 (%0) | 0 |
 
-Süre ortanca 9,2 sn, en çok 15,7 sn (Apple Silicon CPU, yerel venv).
+Süre ortanca 14,6 sn, en çok 20,7 sn (Apple Silicon CPU, yerel venv); 27 karenin 10'unda ikinci okuma yapıldı.
+OCR görsel modelle paralel çalıştığı için (görsel model 19–122 sn) yükleme süresini genelde uzatmaz.
 
 **Sarı etiket OCR sinyali vermez:** küçük bir etikette iki kısa satırdır ve çoğu zaman kesicinin anahtarları önüne
 düşer; OCR genelde yalnızca bir satırı (`-QA1`) okur. Kısmi okuma uyuşma gibi görüneceği için alan ölçülür ama skora
