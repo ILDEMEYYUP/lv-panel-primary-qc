@@ -1,17 +1,16 @@
 import { IxApplication, IxApplicationHeader, IxMenu, IxMenuItem } from '@siemens/ix-react';
-import { iconHourglass, iconList, iconReportText, iconUpload } from '@siemens/ix-icons/icons';
+import { iconHome, iconHourglass, iconList, iconUpload } from '@siemens/ix-icons/icons';
 import { useEffect, useState } from 'react';
 import { Outlet, useLocation, useMatch, useNavigate } from 'react-router';
 import { getPendingCount } from '../api/images.js';
 import { onPendingChanged } from '../lib/pending.js';
-import { panelPath, reportPath } from '../lib/routes.js';
+import { panelPath } from '../lib/routes.js';
 import { loadLastPanel, saveLastPanel } from '../lib/storage.js';
 
 export function AppShell() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const workspaceMatch = useMatch('/orders/:orderNo/panels/:panelNo');
-  const reportMatch = useMatch('/orders/:orderNo/report');
   const orderMatch = useMatch('/orders/:orderNo');
 
   // The workspace menu item reopens the last panel the operator worked on.
@@ -24,8 +23,6 @@ export function AppShell() {
     setLastPanel(panel);
     saveLastPanel(panel);
   }, [orderNo, panelNo]);
-
-  const reportOrderNo = reportMatch?.params.orderNo ?? orderMatch?.params.orderNo ?? lastPanel?.orderNo;
 
   // Pending badge: re-read on every navigation and whenever a screen reports a change.
   // A failed read just hides the badge; it must not block navigation.
@@ -45,6 +42,7 @@ export function AppShell() {
     <IxApplication breakpoints={['md']}>
       <IxApplicationHeader slot="application-header" name="Pano Kalite Kontrol" />
       <IxMenu slot="menu">
+        <IxMenuItem icon={iconHome} label="Ana sayfa" active={pathname === '/'} onClick={() => navigate('/')} />
         <IxMenuItem
           icon={iconList}
           label="Siparişler"
@@ -64,13 +62,6 @@ export function AppShell() {
           notifications={pendingCount || undefined}
           active={pathname === '/pending'}
           onClick={() => navigate('/pending')}
-        />
-        <IxMenuItem
-          icon={iconReportText}
-          label="Raporlar"
-          active={!!reportMatch}
-          disabled={!reportOrderNo}
-          onClick={() => reportOrderNo && navigate(reportPath(reportOrderNo))}
         />
       </IxMenu>
       <Outlet />

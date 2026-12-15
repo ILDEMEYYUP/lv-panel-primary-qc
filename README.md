@@ -347,6 +347,7 @@ API farklı bir adresteyse: `API_URL=http://host:port npm run dev`.
 
 | Ekran | Yol | Durum |
 |---|---|---|
+| Ana sayfa | `/` | Dört kart: "Görsel yükle" (son çalışılan panoyu açar, yoksa siparişlere götürür), "Siparişleri görüntüle / ara", "Onaylama yap" (bekleyen sayısıyla), "Rapor al" (Excel / PDF seçenekleri; rapor servisi eklenene kadar kapalı). |
 | Siparişler | `/orders` | Sunucu tarafı arama (250 ms), pano/cihaz sayıları ve durum. "Yeni sipariş" formu (sipariş no, müşteri, pano tipi, kontrol eden); kayıttan sonra sipariş sayfası açılır. Kayıtlı pano etiketteki numaralarla açılır. |
 | Sipariş | `/orders/:orderNo` | Panolar PL sırasıyla, "3 cihaz · 1 eksik", fotoğraf sayısı ve durum; satır çalışma alanını açar. "Pano ekle" panoyu listenin sonuna ekler. |
 | Pano çalışma alanı | `/orders/:orderNo/panels/:panelNo` | Başlığın altında cihaz özeti ("Bu panoda 5 cihaz · 2 eksik", açılır tablo); solda yükleme, seçili fotoğrafın büyük önizlemesi ve küçük kare fotoğraf ızgarası; sağda alanlar. `?image=<id>` o fotoğrafı seçili açar. Kayıtlı olmayan pano "Pano bulunamadı" gösterir, yükleme yapılamaz. |
@@ -354,7 +355,8 @@ API farklı bir adresteyse: `API_URL=http://host:port npm run dev`.
 | Rapor | `/orders/:orderNo/report` | Yalnızca "Excel indir" ve "PDF indir"; rapor servisi eklenene kadar kapalı. |
 
 Sipariş, çalışma alanı ve rapor sayfalarının başında `Siparişler › Sipariş › Pano` breadcrumb'ı vardır. Sol menü
-her ekranda dar bir şerittir; açılınca içeriğin üzerine gelir, içeriği itmez.
+(Ana sayfa, Siparişler, Çalışma alanı, Onay bekleyenler) her ekranda dar bir şerittir; açılınca içeriğin üzerine gelir,
+içeriği itmez. Rapor menüde yoktur: ana sayfadaki "Rapor al" kartı ve sipariş sayfasındaki "Rapor" butonuyla açılır.
 
 Çalışma alanıyla ilgili notlar:
 
