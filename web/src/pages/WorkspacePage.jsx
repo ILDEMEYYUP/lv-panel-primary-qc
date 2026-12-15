@@ -115,18 +115,16 @@ export function WorkspacePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderNo, panelNo]);
 
-  // A photo asked for by the URL (e.g. from the pending list) is scrolled to inside the strip once the list
-  // is there. Only the strip scrolls, not the page: the notice and the large preview stay at the top.
+  // A photo asked for by the URL (e.g. from the pending list) is scrolled to inside the photo grid once it is
+  // there. Only the grid scrolls, not the page: the notice and the large preview stay at the top.
   const scrolledTo = useRef(null);
   useEffect(() => {
     if (!requestedImageId || scrolledTo.current === requestedImageId || selectedKey !== requestedImageId) return;
-    const item = document.querySelector(`ix-list-item[data-key="${CSS.escape(requestedImageId)}"]`);
+    const item = document.querySelector(`.photo-tile[data-key="${CSS.escape(requestedImageId)}"]`);
     if (!item) return;
     scrolledTo.current = requestedImageId;
-    // ix-list scrolls an element inside its shadow root; without it, fall back to scrolling the page.
-    const scroller = item.closest('ix-list')?.shadowRoot?.querySelector('.list');
-    if (scroller) scroller.scrollTop += item.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-    else item.scrollIntoView({ block: 'nearest' });
+    const grid = item.closest('.photo-grid');
+    grid.scrollTop += item.getBoundingClientRect().top - grid.getBoundingClientRect().top;
   });
 
   useEffect(() => {

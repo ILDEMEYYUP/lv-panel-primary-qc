@@ -349,7 +349,7 @@ API farklı bir adresteyse: `API_URL=http://host:port npm run dev`.
 |---|---|---|
 | Siparişler | `/orders` | Sunucu tarafı arama (250 ms), pano/cihaz sayıları ve durum. "Yeni sipariş" formu (sipariş no, müşteri, pano tipi, kontrol eden); kayıttan sonra sipariş sayfası açılır. Kayıtlı pano etiketteki numaralarla açılır. |
 | Sipariş | `/orders/:orderNo` | Panolar PL sırasıyla, "3 cihaz · 1 eksik", fotoğraf sayısı ve durum; satır çalışma alanını açar. "Pano ekle" panoyu listenin sonuna ekler. |
-| Pano çalışma alanı | `/orders/:orderNo/panels/:panelNo` | Solda yükleme, seçili fotoğrafın büyük önizlemesi ve fotoğraf şeridi; sağda alanlar; altta panonun cihazları. `?image=<id>` o fotoğrafı seçili açar. Kayıtlı olmayan pano "Pano bulunamadı" gösterir, yükleme yapılamaz. |
+| Pano çalışma alanı | `/orders/:orderNo/panels/:panelNo` | Başlığın altında cihaz özeti ("Bu panoda 5 cihaz · 2 eksik", açılır tablo); solda yükleme, seçili fotoğrafın büyük önizlemesi ve küçük kare fotoğraf ızgarası; sağda alanlar. `?image=<id>` o fotoğrafı seçili açar. Kayıtlı olmayan pano "Pano bulunamadı" gösterir, yükleme yapılamaz. |
 | Onay bekleyenler | `/pending` | Tüm siparişlerde bekleyen fotoğraflar, en yeni üstte; satır panoyu o fotoğraf seçili açar. Menüde sayı rozeti. |
 | Rapor | `/orders/:orderNo/report` | Yalnızca "Excel indir" ve "PDF indir"; rapor servisi eklenene kadar kapalı. |
 
@@ -379,8 +379,12 @@ her ekranda dar bir şerittir; açılınca içeriğin üzerine gelir, içeriği 
   "Atla" sunucuya gitmez, sonraki fotoğrafa geçer. Son alanda Enter onaylar. Çelişkisiz onay bir toast ile bildirilir.
 - ID No'su görünmeyen kare "Mevcut cihaza ekle" menüsünden ya da cihaz tablosundaki "Bu fotoğrafı bu cihaza ekle" ile
   panodaki bir cihaza eklenir (`deviceId`).
-- "Bu panodaki cihazlar" (daraltılabilir): türe göre tablolar, ID No başta, boş rapor alanı "boş" olarak işaretli,
-  "eksik / tamam" rozeti ve "Yalnızca eksik olanlar" filtresi. Her onaydan sonra yenilenir.
+- Cihaz özeti başlığın altındadır, varsayılan kapalı: "göster" türe göre tabloları açar (ID No başta, boş rapor alanı
+  "boş", "eksik / tamam" rozeti, üzerine gelince boş alanlar), "N eksik" yalnızca eksikleri gösterir. Her onaydan sonra
+  yenilenir.
+- Fotoğraflar küçük kare ızgaradadır: köşedeki renk durumu söyler (gri yüklendi, turuncu onay bekliyor, yeşil
+  onaylandı), dosya adı ipucundadır. Izgara kendi içinde kayar; reddedilen yüklemeler sebebi ve "Yeniden çek /
+  Kaldır" ile ızgaranın altında listelenir.
 - Gönderilen değerler input'ların o anki içeriğinden okunur (barkod okuyucu gibi hızlı girişte son karakterler
   kaybolmasın diye).
 - Menüdeki onay bekleyen sayısı her sayfa geçişinde ve yüklemeden sonra yeniden okunur.

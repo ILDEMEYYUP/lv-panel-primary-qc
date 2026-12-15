@@ -3,7 +3,7 @@ import { iconChevronRightSmall, iconSuccess } from '@siemens/ix-icons/icons';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { getPendingImages } from '../api/images.js';
-import { StatusPill } from '../components/PhotoList.jsx';
+import { StatusPill } from '../components/StatusPill.jsx';
 import { formatDateTime } from '../lib/format.js';
 import { deviceTypeLabel, errorText } from '../lib/labels.js';
 import { panelPath } from '../lib/routes.js';

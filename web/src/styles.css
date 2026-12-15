@@ -81,53 +81,106 @@ ix-card {
   min-width: 0;
 }
 
-/* Rows are ix-list-item; this lays out the thumbnail, the text and the status inside one row. */
-.photo-row {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  width: 100%;
-  min-width: 0;
+/* Photo grid: square tiles, as many per row as fit. The grid scrolls on its own and holds exactly three
+   rows of tiles, so no row is cut in half and many photos do not lengthen the page. */
+.photo-grid {
+  --tile-size: 6.5rem;
+  --tile-gap: 0.75rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--tile-size));
+  grid-auto-rows: var(--tile-size);
+  gap: var(--tile-gap);
+  max-height: calc(3 * var(--tile-size) + 2 * var(--tile-gap));
+  overflow-y: auto;
+  /* Room for the selected tile's outline at the edges. */
+  padding: 5px;
 }
 
-/* ix-list scrolls its own content up to its max-height. Rows have a fixed height and the box holds exactly
-   five of them with the gaps between, so no row is cut in half. */
-.photo-strip {
-  --photo-row-height: 3.375rem;
-  max-height: calc(5 * var(--photo-row-height) + 4 * var(--ix-list--gap--sm));
+.photo-cell {
+  position: relative;
 }
 
-.photo-strip ix-list-item {
-  height: var(--photo-row-height);
-}
-
-.photo-thumb {
-  flex: none;
-  width: 2.75rem;
-  height: 2.75rem;
+.photo-tile {
+  position: relative;
+  width: var(--tile-size);
+  height: var(--tile-size);
   overflow: hidden;
-  border-radius: var(--si-sys-sizing-border-radius-xs);
-  background: var(--si-sys-color-background-3);
+  padding: 0;
 }
 
-.photo-thumb img {
+.photo-tile img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
 }
 
-.photo-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
+.photo-tile.selected {
+  outline: 3px solid var(--si-sys-color-border-accent);
+  outline-offset: 2px;
 }
 
-.photo-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.photo-tile:focus-visible {
+  outline: 2px solid var(--si-sys-color-border-accent);
+  outline-offset: 2px;
+}
+
+.photo-tile.failed {
+  outline: 2px solid var(--si-sys-color-border-warning);
+  outline-offset: -2px;
+}
+
+.photo-tile-busy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--si-sys-color-background-0) 60%, transparent);
+}
+
+/* The state as a coloured dot in the tile's corner; the legend under the grid names the colours. */
+.status-dot {
+  position: absolute;
+  top: 0.375rem;
+  right: 0.375rem;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 50%;
+  border: 2px solid var(--si-sys-color-background-0);
+}
+
+.status-dot.inline {
+  position: static;
+  display: inline-block;
+  margin-right: 0.375rem;
+  vertical-align: middle;
+}
+
+.status-dot.neutral {
+  background: var(--si-sys-color-background-neutral);
+}
+
+.status-dot.warning {
+  background: var(--si-sys-color-background-warning);
+}
+
+.status-dot.success {
+  background: var(--si-sys-color-background-success);
+}
+
+.status-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+}
+
+.photo-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
 }
 
 .photo-actions {
