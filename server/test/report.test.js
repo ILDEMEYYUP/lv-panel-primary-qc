@@ -1,0 +1,247 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+
+// A separate database, so this file can run in parallel with the others.
+process.env.DB_NAME = 'lv_panel_qc_report_test';
+const { dataSource } = await import('../src/db/dataSource.js');
+const { dropDatabase, ensureDatabase } = await import('../src/db/admin.js');
+const { default: demoOrder } = await import('../src/db/seeds/demo.js');
+const { seedOrder } = await import('../src/db/seeds/seedOrder.js');
+const { buildReportModel } = await import('../src/report/reportModel.js');
+const { BLOCK_ROWS, ROWS_PER_PAGE, paginate, panelBlock } = await import('../src/report/layout.js');
+const { createApp } = await import('../src/app.js');
+
+let server;
+let baseUrl;
+
+before(async () => {
+  await dropDatabase(process.env.DB_NAME);
+  await ensureDatabase(process.env.DB_NAME);
+  await dataSource.initialize();
+  await dataSource.runMigrations();
+  await dataSource.transaction((manager) => seedOrder(manager, demoOrder));
+  server = createApp().listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  baseUrl = `http://localhost:${server.address().port}/api`;
+});
+
+after(async () => {
+  server?.close();
+  if (dataSource.isInitialized) await dataSource.destroy();
+  await dropDatabase(process.env.DB_NAME);
+});
+
+const byPanel = (model, panelNo) => model.panels.find((p) => p.panelNo === panelNo);
+const designations = (devices) => devices.map((d) => d.designation);
+
+describe('report model', () => {
+  it('returns null for an unregistered order', async () => {
+    assert.equal(await buildReportModel('7024999999'), null);
+  });
+
+  it('carries the PL header and the counts', async () => {
+    const model = await buildReportModel(demoOrder.orderNo);
+    assert.deepEqual(model.header, {
+      orderNo: '7024000001',
+      customer: 'DEMO-MSB01',
+      cubicleType: 'S8 SIVACON',
+      controlledBy: null,
+    });
+    assert.equal(model.summary.panelCount, 16);
+    assert.equal(model.summary.deviceCount, 31);
+    assert.equal(model.summary.pendingImageCount, 0);
+  });
+
+  it('lists every panel in PL order with its devices grouped by type, in PL row order', async () => {
+    const model = await buildReportModel(demoOrder.orderNo);
+    assert.deepEqual(
+      model.panels.map((p) => p.panelNo),
+      demoOrder.panels.map((p) => p.panelNo),
+    );
+    for (const expected of demoOrder.panels) {
+      const panel = byPanel(model, expected.panelNo);
+      for (const type of ['circuit_breaker', 'current_transformer', 'voltage_transformer', 'relay']) {
+        assert.deepEqual(
+          designations(panel.devices[type]),
+          expected.devices.filter((d) => d.deviceType === type).map((d) => d.designation),
+          `panel ${expected.panelNo}, ${type}`,
+        );
+      }
+    }
+  });
+
+  it('gives a breaker every value of its PL rows', async () => {
+    const panel = byPanel(await buildReportModel(demoOrder.orderNo), '1');
+    const [breaker] = panel.devices.circuit_breaker;
+    assert.equal(breaker.tag, 'QA1');
+    assert.equal(breaker.designation, 'MCB01');
+    assert.equal(breaker.ratedCurrent, '5000A');
+    assert.match(breaker.idNo, /^OE\/\d{12}$/);
+    assert.equal(breaker.idNo, breaker.mergeKey);
+    assert.equal(breaker.productCode, '3WA1350-5FE61-8EA4');
+    assert.equal(breaker.productOptions, 'Z C11 D80 F40 R30 R55');
+    assert.deepEqual(designations(panel.devices.relay), ['XG101']);
+    assert.ok(panel.devices.relay[0].serialNumber);
+  });
+
+  it('keeps the three current transformers of panel 11 in order, next to its breaker', async () => {
+    const panel = byPanel(await buildReportModel(demoOrder.orderNo), '11');
+    assert.deepEqual(designations(panel.devices.circuit_breaker), ['LBB01']);
+    assert.deepEqual(designations(panel.devices.current_transformer), ['BC01', 'BC02', 'BC03']);
+    assert.ok(panel.devices.current_transformer.every((ct) => ct.serialNumber === ct.mergeKey));
+    assert.equal(panel.isEmpty, false);
+  });
+
+  it('marks only panel 3 as empty; panel 13 has current transformers and no breaker', async () => {
+    const model = await buildReportModel(demoOrder.orderNo);
+    assert.deepEqual(
+      model.panels.filter((p) => p.isEmpty).map((p) => p.panelNo),
+      ['3'],
+    );
+    const empty = byPanel(model, '3');
+    assert.ok(Object.values(empty.devices).every((list) => list.length === 0));
+    const panel13 = byPanel(model, '13');
+    assert.equal(panel13.isEmpty, false);
+    assert.deepEqual(panel13.devices.circuit_breaker, []);
+    assert.deepEqual(designations(panel13.devices.current_transformer), ['BC01_T', 'BC03_T']);
+  });
+
+  it('reports blank report fields per panel and across the order, without leaving the device out', async () => {
+    const [{ id }] = await dataSource.query(
+      `SELECT d.id FROM devices d JOIN panels p ON p.id = d.panelId JOIN orders o ON o.id = p.orderId
+       WHERE o.orderNo = @0 AND p.panelNo = '5' AND d.deviceType = 'circuit_breaker'`,
+      [demoOrder.orderNo],
+    );
+    await dataSource.query(`DELETE FROM device_fields WHERE deviceId = @0 AND [key] = 'productCode'`, [id]);
+    try {
+      const model = await buildReportModel(demoOrder.orderNo);
+      const panel = byPanel(model, '5');
+      assert.equal(panel.devices.circuit_breaker.length, 1);
+      assert.equal(panel.devices.circuit_breaker[0].productCode, undefined);
+      const missing = panel.missingFields.find((m) => m.deviceId === id);
+      assert.ok(missing.fields.includes('productCode'));
+      assert.equal(missing.designation, 'FCB02');
+      assert.ok(model.missingFields.some((m) => m.deviceId === id && m.panelNo === '5'));
+      assert.equal(model.summary.incompleteDeviceCount, model.missingFields.length);
+    } finally {
+      await dataSource.transaction((manager) => seedOrder(manager, demoOrder));
+    }
+  });
+});
+
+describe('report layout', () => {
+  const ct = (designation, serialNumber) => ({ designation, serialNumber });
+  const breaker = {
+    tag: 'QA1',
+    designation: 'LBB01',
+    ratedCurrent: '5000A',
+    idNo: 'OE/260603600069',
+    productCode: '3WA1350-5FE61-1AA4',
+    productOptions: 'Z B40 D80 F40 R30',
+  };
+  const panel = (panelNo, devices = {}, isEmpty = false) => ({ panelNo, isEmpty, devices });
+
+  it('puts the breaker in its PL rows and the transformers one per row beside it', () => {
+    const block = panelBlock(
+      panel('11', {
+        circuit_breaker: [breaker],
+        current_transformer: [ct('BC01', '1'), ct('BC02', '2'), ct('BC03', '3')],
+        relay: [{ designation: 'XG112', serialNumber: '0422500195' }],
+      }),
+    );
+    assert.equal(block.title, 'PANEL NO:11');
+    assert.equal(block.rows.length, BLOCK_ROWS);
+    assert.deepEqual(
+      block.rows.map((r) => r.mlfb),
+      ['QA1', 'LBB01', '5000A', '', 'OE/260603600069', '3WA1350-5FE61-1AA4', 'Z B40 D80 F40 R30', ''],
+    );
+    assert.deepEqual(
+      block.rows.map((r) => r.idNo),
+      [false, false, false, false, true, false, false, false],
+    );
+    assert.deepEqual(
+      block.rows.slice(0, 4).map((r) => [r.ctTag, r.ctSerial]),
+      [['BC01', '1'], ['BC02', '2'], ['BC03', '3'], ['', '']],
+    );
+    assert.equal(block.rows[0].relay, 'XG112:0422500195');
+  });
+
+  it('prints a panel name as it is and an empty panel as one notice', () => {
+    assert.equal(panelBlock(panel('15.MA001')).title, '15.MA001');
+    const empty = panelBlock(panel('3', {}, true));
+    assert.equal(empty.empty, true);
+    assert.equal(empty.rows.length, BLOCK_ROWS);
+  });
+
+  it('gives a panel without a breaker no green ID No cell', () => {
+    const block = panelBlock(panel('13', { current_transformer: [ct('BC01_T', '1')] }));
+    assert.ok(block.rows.every((r) => !r.idNo && r.mlfb === ''));
+  });
+
+  it('adds a block per extra breaker, and for more transformers than one block holds', () => {
+    assert.equal(panelBlock(panel('1', { circuit_breaker: [breaker, breaker] })).rows.length, 2 * BLOCK_ROWS);
+    const cts = Array.from({ length: BLOCK_ROWS + 1 }, (_, i) => ct(`BC${i}`, String(i)));
+    const block = panelBlock(panel('1', { current_transformer: cts }));
+    assert.equal(block.rows.length, 2 * BLOCK_ROWS);
+    assert.equal(block.rows[BLOCK_ROWS].ctTag, `BC${BLOCK_ROWS}`);
+  });
+
+  it('puts 7 blocks on a page, never splits a block and tops pages up with blank blocks', () => {
+    const blocks = Array.from({ length: 16 }, (_, i) => panelBlock(panel(String(i + 1))));
+    const pages = paginate(blocks);
+    assert.equal(pages.length, 3);
+    for (const page of pages) assert.equal(page.reduce((sum, b) => sum + b.rows.length, 0), ROWS_PER_PAGE);
+    assert.deepEqual(
+      pages[2].map((b) => b.title),
+      ['PANEL NO:15', 'PANEL NO:16', '', '', '', '', ''],
+    );
+
+    const double = panelBlock(panel('7', { circuit_breaker: [breaker, breaker] }));
+    const [first, second] = paginate([...blocks.slice(0, 6), double]);
+    assert.equal(first.at(-1).title, '');
+    assert.equal(second[0], double);
+  });
+});
+
+describe('GET /api/orders/:orderNo/report', () => {
+  it('returns the report model as JSON by default', async () => {
+    const res = await fetch(`${baseUrl}/orders/${demoOrder.orderNo}/report`);
+    assert.equal(res.status, 200);
+    const model = await res.json();
+    assert.equal(model.header.orderNo, demoOrder.orderNo);
+    assert.equal(model.panels.length, 16);
+    assert.ok(Array.isArray(model.missingFields));
+  });
+
+  it('returns a three-page PDF with the incomplete and pending counts in its headers', async () => {
+    const res = await fetch(`${baseUrl}/orders/${demoOrder.orderNo}/report?format=pdf`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'application/pdf');
+    assert.equal(res.headers.get('content-disposition'), `attachment; filename="${demoOrder.orderNo}_PL.pdf"`);
+    const model = await buildReportModel(demoOrder.orderNo);
+    assert.equal(res.headers.get('x-report-incomplete-devices'), String(model.summary.incompleteDeviceCount));
+    assert.equal(res.headers.get('x-report-pending-images'), '0');
+    const pdf = Buffer.from(await res.arrayBuffer()).toString('latin1');
+    assert.ok(pdf.startsWith('%PDF-'));
+    assert.equal(pdf.match(/\/Type \/Page\b/g).length, 3);
+  });
+
+  it('still produces the PDF when devices have blank report fields', async () => {
+    const model = await buildReportModel(demoOrder.orderNo);
+    assert.ok(model.summary.incompleteDeviceCount > 0);
+    const res = await fetch(`${baseUrl}/orders/${demoOrder.orderNo}/report?format=pdf`);
+    assert.equal(res.status, 200);
+  });
+
+  it('answers 404 for an unknown order and 400 for an unknown format', async () => {
+    const missing = await fetch(`${baseUrl}/orders/7024999999/report?format=pdf`);
+    assert.equal(missing.status, 404);
+    assert.deepEqual(await missing.json(), {
+      error: { code: 'ORDER_NOT_FOUND', message: 'Order 7024999999 is not registered.' },
+      orderNo: '7024999999',
+    });
+    const xlsx = await fetch(`${baseUrl}/orders/${demoOrder.orderNo}/report?format=xlsx`);
+    assert.equal(xlsx.status, 400);
+    assert.equal((await xlsx.json()).error.code, 'INVALID_REPORT_FORMAT');
+  });
+});

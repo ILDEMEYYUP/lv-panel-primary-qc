@@ -113,6 +113,7 @@ npm run migration:revert    # son migration'ı geri al
 | GET | `/api/orders/:orderNo/panels/:panelNo` | Tek pano ve sipariş başlık bilgisi |
 | GET | `/api/orders/:orderNo/panels/:panelNo/images` | Panonun görselleri, alanlarıyla, en yeni üstte |
 | GET | `/api/orders/:orderNo/panels/:panelNo/devices` | Panonun cihazları (tag / designation / yellowLabel + alanlar, `missingFields`, `complete`) |
+| GET | `/api/orders/:orderNo/report?format=json\|pdf` | Siparişin primer listesi (PL): `json` (varsayılan) rapor modeli, `pdf` dosya (aşağıya bakın) |
 | GET | `/api/devices/:id` | Tek cihaz, pano ve sipariş no ile |
 | POST | `/api/devices/commit` | Operatör onayı: görselin değerlerini cihaz kaydına yazar (aşağıya bakın) |
 
@@ -199,6 +200,27 @@ Cevap görselin kaydıdır, ek olarak okumanın sonucu: `extraction: { status }`
 (bu tür okunmuyor) ya da `failed` (+ `error: { code, message }`). Her alan `value`, `score` (0–100) ve `note` taşır.
 Pano etiketi görsellerinde `labelMismatches` etiketten okunan sipariş/pano no ile seçili olanın farkını verir
 (`[{ key, read, selected }]`; diğer türlerde boş dizi).
+
+### Rapor: primer liste (`src/report/`)
+
+Müşteriye giden primer liste (PL), `reference/7024064429_PL.pdf` biçiminde üretilir. PDF ve (sonraki adımda) Excel
+aynı modelden beslenir; içerik tek yerde belirlenir, yerleşim de tek yerde tanımlıdır.
+
+| Dosya | Görev |
+|---|---|
+| `reportModel.js` | `buildReportModel(orderNo)` → `{ header, summary, panels[], missingFields[] }`. Yerleşim içermez. Panolar PL sırasıyla, cihazlar türe göre gruplu ve eklenme sırasıyla; `isEmpty` "cihaz yok" panosu; `missingFields` rapor alanı boş cihazlar (`reportRequired`). Sipariş yoksa `null`. |
+| `layout.js` | Değerin PL ızgarasındaki yeri: pano bloğu 8 satır ("No & Rating" 0–3, "MLFB" 4–7), kesici satırları, ID No hücresi (yeşil), CT/VT/röle sütunlarında satır başına bir cihaz, sayfa başına 7 blok, sayfa sonu boş bloklarla doldurulur. Panoda birden fazla kesici ya da bir bloğa sığmayan trafo varsa blok eklenir; blok sayfalar arasında bölünmez. |
+| `pdf.js` | pdfmake ile çizim. Ölçüler referanstan alındı (Letter, sütun genişlikleri, 9,25 pt satır, 1,2 / 0,6 pt çizgi). |
+
+**Font:** PDF'in standart fontları (Helvetica) ğ ş ı İ basamaz; Roboto (pdfmake paketiyle gelir) gömülür. PL'deki
+Arial Bold yerine Roboto Medium kullanılır.
+
+**Eksik alan raporu engellemez.** `format=pdf` cevabının başlıklarında `X-Report-Incomplete-Devices` (rapor alanı boş
+cihaz sayısı) ve `X-Report-Pending-Images` (onay bekleyen fotoğraf) döner; ayrıntı `format=json`'daki
+`missingFields`'tedir. Arayüz indirmeden sonra bunları uyarı olarak gösterir. Kayıtlı olmayan sipariş
+`404 ORDER_NOT_FOUND`, bilinmeyen biçim `400 INVALID_REPORT_FORMAT`.
+
+Üretilen PL dosyaları (`*_PL.pdf`, `*_PL.xlsx`) git'e girmez.
 
 ### Görselden alan okuma (`src/extraction/`)
 
@@ -347,16 +369,17 @@ API farklı bir adresteyse: `API_URL=http://host:port npm run dev`.
 
 | Ekran | Yol | Durum |
 |---|---|---|
-| Ana sayfa | `/` | Dört kart: "Görsel yükle" (son çalışılan panoyu açar, yoksa siparişlere götürür), "Siparişleri görüntüle / ara", "Onaylama yap" (bekleyen sayısıyla), "Rapor al" (Excel / PDF seçenekleri; rapor servisi eklenene kadar kapalı). |
+| Ana sayfa | `/` | Dört kart: "Görsel yükle" (son çalışılan panoyu açar, yoksa siparişlere götürür), "Siparişleri görüntüle / ara", "Onaylama yap" (bekleyen sayısıyla), "Rapor al" (sipariş seçimi ve "PDF indir"; Excel sonraki adımda). |
 | Siparişler | `/orders` | Sunucu tarafı arama (250 ms), pano/cihaz sayıları ve durum. "Yeni sipariş" formu (sipariş no, müşteri, pano tipi, kontrol eden); kayıttan sonra sipariş sayfası açılır. Kayıtlı pano etiketteki numaralarla açılır. |
-| Sipariş | `/orders/:orderNo` | Panolar PL sırasıyla, "3 cihaz · 1 eksik", fotoğraf sayısı ve durum; satır çalışma alanını açar. "Pano ekle" panoyu listenin sonuna ekler. |
+| Sipariş | `/orders/:orderNo` | Panolar PL sırasıyla, "3 cihaz · 1 eksik", fotoğraf sayısı ve durum; satır çalışma alanını açar. "Pano ekle" panoyu listenin sonuna ekler. "Rapor (PDF)" bu siparişin PL'sini doğrudan indirir. |
 | Pano çalışma alanı | `/orders/:orderNo/panels/:panelNo` | Başlığın altında cihaz özeti ("Bu panoda 5 cihaz · 2 eksik", açılır tablo); solda yükleme, seçili fotoğrafın büyük önizlemesi ve küçük kare fotoğraf ızgarası; sağda alanlar. `?image=<id>` o fotoğrafı seçili açar. Kayıtlı olmayan pano "Pano bulunamadı" gösterir, yükleme yapılamaz. |
 | Onay bekleyenler | `/pending` | Tüm siparişlerde bekleyen fotoğraflar, en yeni üstte; satır panoyu o fotoğraf seçili açar. Menüde sayı rozeti. |
-| Rapor | `/orders/:orderNo/report` | Yalnızca "Excel indir" ve "PDF indir"; rapor servisi eklenene kadar kapalı. |
+| Rapor | `/orders/:orderNo/report` | "PDF indir" (Excel sonraki adımda). |
 
 Sipariş, çalışma alanı ve rapor sayfalarının başında `Siparişler › Sipariş › Pano` breadcrumb'ı vardır. Sol menü
 (Ana sayfa, Siparişler, Çalışma alanı, Onay bekleyenler) her ekranda dar bir şerittir; açılınca içeriğin üzerine gelir,
-içeriği itmez. Rapor menüde yoktur: ana sayfadaki "Rapor al" kartı ve sipariş sayfasındaki "Rapor" butonuyla açılır.
+içeriği itmez. Rapor menüde yoktur: ana sayfadaki "Rapor al" kartından ve sipariş sayfasındaki "Rapor (PDF)" butonundan
+alınır. Rapor alanı boş cihaz ya da onay bekleyen fotoğraf varsa indirme yine yapılır, ardından uyarı çıkar.
 
 Çalışma alanıyla ilgili notlar:
 

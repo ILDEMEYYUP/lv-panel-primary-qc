@@ -4,6 +4,7 @@ import { HttpError } from './errors.js';
 import { router as devicesRouter } from './routes/devices.js';
 import { router as imagesRouter } from './routes/images.js';
 import { router as ordersRouter } from './routes/orders.js';
+import { router as reportsRouter } from './routes/reports.js';
 
 export function createApp() {
   const app = express();
@@ -28,6 +29,7 @@ export function createApp() {
         'GET  /api/orders/:orderNo/panels/:panelNo',
         'GET  /api/orders/:orderNo/panels/:panelNo/images',
         'GET  /api/orders/:orderNo/panels/:panelNo/devices',
+        'GET  /api/orders/:orderNo/report?format=json|pdf',
         'POST /api/devices/commit',
         'GET  /api/devices/:id',
       ],
@@ -44,6 +46,7 @@ export function createApp() {
   app.use('/api', imagesRouter);
   app.use('/api', ordersRouter);
   app.use('/api', devicesRouter);
+  app.use('/api', reportsRouter);
 
   app.use((req, res) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Endpoint does not found.' } });

@@ -12,6 +12,16 @@ export async function listByPanel(panelId) {
   return devices.map(toRecord);
 }
 
+// Every device of an order in one query, in report order within each panel (order of addition).
+export async function listByOrder(orderNo) {
+  const devices = await dataSource.getRepository(Device).find({
+    where: { panel: { order: { orderNo } } },
+    relations: { fields: true },
+    order: { id: 'ASC', fields: { id: 'ASC' } },
+  });
+  return devices.map(toRecord);
+}
+
 export async function findById(id) {
   const device = await dataSource.getRepository(Device).findOne({
     where: { id },
