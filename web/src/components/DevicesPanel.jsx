@@ -1,7 +1,8 @@
-import { IxButton, IxCheckbox, IxEmptyState, IxPill, IxTypography } from '@siemens/ix-react';
+import { IxButton, IxCheckbox, IxEmptyState, IxTypography } from '@siemens/ix-react';
 import { iconChevronDownSmall, iconChevronUpSmall, iconSearch } from '@siemens/ix-icons/icons';
 import { useState } from 'react';
 import { deviceTypeLabel, fieldLabel } from '../lib/labels.js';
+import { CompletenessPill } from './CompletenessPill.jsx';
 
 // The panel's state, not a step of the work: one line under the page header ("Bu panoda 5 cihaz · 2 eksik")
 // that opens the device tables, closed by default. Devices are the records the approved photos made, one
@@ -149,21 +150,6 @@ function DeviceValue({ value, missing }) {
     <IxTypography format="body-sm" textColor={missing ? 'warning' : 'secondary'}>
       {missing ? 'boş' : '—'}
     </IxTypography>
-  );
-}
-
-function CompletenessPill({ device }) {
-  if (device.complete === null) return null;
-  return device.complete ? (
-    <IxPill variant="success">tamam</IxPill>
-  ) : (
-    <IxPill
-      variant="warning"
-      className="hint-pill"
-      tooltipText={`Boş alanlar: ${device.missingFields.map((k) => fieldLabel(k)).join(', ')}`}
-    >
-      eksik
-    </IxPill>
   );
 }
 

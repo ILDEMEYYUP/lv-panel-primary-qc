@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { AppShell } from './components/AppShell.jsx';
+import { DeviceSearchPage } from './pages/DeviceSearchPage.jsx';
 import { HomePage } from './pages/HomePage.jsx';
 import { OrderPage } from './pages/OrderPage.jsx';
 import { OrdersPage } from './pages/OrdersPage.jsx';
@@ -20,6 +21,7 @@ export function App() {
           <Route path="orders/:orderNo/panels/:panelNo" element={<WorkspacePage />} />
           <Route path="orders/:orderNo/report" element={<ReportPage />} />
           <Route path="pending" element={<PendingPage />} />
+          <Route path="devices" element={<DeviceSearchPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

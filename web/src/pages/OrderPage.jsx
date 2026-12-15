@@ -8,22 +8,28 @@ import {
   IxInput,
   IxMessageBar,
   IxSpinner,
+  IxTabItem,
+  IxTabs,
   IxTypography,
 } from '@siemens/ix-react';
 import { iconPlus, iconReportText, iconSearch } from '@siemens/ix-icons/icons';
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { createPanel, getOrder, listPanels } from '../api/orders.js';
+import { OrderDevices } from '../components/OrderDevices.jsx';
 import { PageBreadcrumb } from '../components/PageBreadcrumb.jsx';
 import { ProgressPill } from '../components/ProgressPill.jsx';
 import { ReportOutcome, useReportDownload } from '../components/ReportDownload.jsx';
 import { errorText, fieldErrorText } from '../lib/labels.js';
 import { panelPath } from '../lib/routes.js';
 
-// The panels of one order; choosing a panel opens its workspace.
+// The panels of one order; choosing a panel opens its workspace. "Cihazlar" lists every panel with its
+// devices instead (?view=devices, so going back from a panel returns to it).
 export function OrderPage() {
   const { orderNo } = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = searchParams.get('view') === 'devices' ? 'devices' : 'panels';
   const [order, setOrder] = useState(null);
   const [panels, setPanels] = useState(null);
   const [notFound, setNotFound] = useState(false);
@@ -98,49 +104,67 @@ export function OrderPage() {
         )
       ) : (
         <>
-          {panels.length === 0 && (
-            <IxEmptyState
-              className="empty-state"
-              layout="compact"
-              icon={iconPlus}
-              header="Bu siparişte henüz pano yok"
-              description="Panoları aşağıdan PL sırasıyla ekle."
-            />
-          )}
-          <div className="table-wrap" hidden={panels.length === 0}>
-            <table className="ix-table data-table">
-              <thead>
-                <tr>
-                  <th>Pano no</th>
-                  <th>Cihaz</th>
-                  <th className="num">Fotoğraf</th>
-                  <th>Durum</th>
-                </tr>
-              </thead>
-              <tbody>
-                {panels.map((panel) => {
-                  const to = panelPath({ orderNo, panelNo: panel.panelNo });
-                  return (
-                    <tr key={panel.id} className="clickable" onClick={() => navigate(to)}>
-                      <td>
-                        <Link className="code-link" to={to} onClick={(e) => e.stopPropagation()}>
-                          {panel.panelNo}
-                        </Link>
-                      </td>
-                      <td>
-                        <DeviceCount count={panel.deviceCount} incomplete={panel.incompleteDeviceCount} />
-                      </td>
-                      <td className="num">{panel.imageCount}</td>
-                      <td>
-                        <ProgressPill status={panel.status} pendingCount={panel.pendingCount} isEmpty={panel.isEmpty} />
-                      </td>
+          <IxTabs
+            className="order-tabs"
+            activeTabKey={view}
+            onTabChange={(e) => setSearchParams(e.detail === 'devices' ? { view: 'devices' } : {}, { replace: true })}
+          >
+            <IxTabItem tabKey="panels">Panolar</IxTabItem>
+            <IxTabItem tabKey="devices">Cihazlar</IxTabItem>
+          </IxTabs>
+          {view === 'devices' ? (
+            <OrderDevices orderNo={orderNo} />
+          ) : (
+            <>
+              {panels.length === 0 && (
+                <IxEmptyState
+                  className="empty-state"
+                  layout="compact"
+                  icon={iconPlus}
+                  header="Bu siparişte henüz pano yok"
+                  description="Panoları aşağıdan PL sırasıyla ekle."
+                />
+              )}
+              <div className="table-wrap" hidden={panels.length === 0}>
+                <table className="ix-table data-table">
+                  <thead>
+                    <tr>
+                      <th>Pano no</th>
+                      <th>Cihaz</th>
+                      <th className="num">Fotoğraf</th>
+                      <th>Durum</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <NewPanelForm orderNo={orderNo} onCreated={(panel) => setPanels((current) => [...current, panel])} />
+                  </thead>
+                  <tbody>
+                    {panels.map((panel) => {
+                      const to = panelPath({ orderNo, panelNo: panel.panelNo });
+                      return (
+                        <tr key={panel.id} className="clickable" onClick={() => navigate(to)}>
+                          <td>
+                            <Link className="code-link" to={to} onClick={(e) => e.stopPropagation()}>
+                              {panel.panelNo}
+                            </Link>
+                          </td>
+                          <td>
+                            <DeviceCount count={panel.deviceCount} incomplete={panel.incompleteDeviceCount} />
+                          </td>
+                          <td className="num">{panel.imageCount}</td>
+                          <td>
+                            <ProgressPill
+                              status={panel.status}
+                              pendingCount={panel.pendingCount}
+                              isEmpty={panel.isEmpty}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <NewPanelForm orderNo={orderNo} onCreated={(panel) => setPanels((current) => [...current, panel])} />
+            </>
+          )}
         </>
       )}
     </IxContent>

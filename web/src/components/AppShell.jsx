@@ -1,5 +1,5 @@
 import { IxApplication, IxApplicationHeader, IxMenu, IxMenuItem } from '@siemens/ix-react';
-import { iconHome, iconHourglass, iconList, iconUpload } from '@siemens/ix-icons/icons';
+import { iconHome, iconHourglass, iconList, iconSearch, iconUpload } from '@siemens/ix-icons/icons';
 import { useEffect, useState } from 'react';
 import { Outlet, useLocation, useMatch, useNavigate } from 'react-router';
 import { getPendingCount } from '../api/images.js';
@@ -55,6 +55,12 @@ export function AppShell() {
           active={!!workspaceMatch}
           disabled={!lastPanel}
           onClick={() => lastPanel && navigate(panelPath(lastPanel))}
+        />
+        <IxMenuItem
+          icon={iconSearch}
+          label="Cihaz ara"
+          active={pathname === '/devices'}
+          onClick={() => navigate('/devices')}
         />
         <IxMenuItem
           icon={iconHourglass}

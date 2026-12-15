@@ -14,3 +14,12 @@ export function commitDevice({ imageId, deviceType, fields, deviceId, confirmMov
     body: JSON.stringify({ imageId, deviceType, fields, deviceId, confirmMove, resolveConflicts }),
   });
 }
+
+// Device search: q is a part of a serial number, ID No or designation; type narrows it to one device type.
+// Answers { items, hasMore }; each item carries its orderNo and panelNo.
+export function searchDevices({ q, type, signal }) {
+  const query = new URLSearchParams();
+  if (q?.trim()) query.set('q', q.trim());
+  if (type) query.set('type', type);
+  return request(`/api/devices${query.size ? `?${query}` : ''}`, { signal });
+}

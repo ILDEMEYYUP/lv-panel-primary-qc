@@ -1,6 +1,11 @@
-import { requestFile } from './client.js';
+import { request, requestFile } from './client.js';
 
 const reportPath = (orderNo) => `/api/orders/${encodeURIComponent(orderNo)}/report`;
+
+// The report model: the order's panels in PL order with their devices grouped by type.
+export function getReportModel(orderNo) {
+  return request(reportPath(orderNo));
+}
 
 // Downloads the order's primary list as a PDF. Blank report fields never block it; the counts the server
 // sends with the file are returned so the screen can say what is still missing.

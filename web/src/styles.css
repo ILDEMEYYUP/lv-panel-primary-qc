@@ -380,6 +380,26 @@ ix-card {
   min-width: 16rem;
 }
 
+.type-select {
+  width: 14rem;
+  max-width: 100%;
+}
+
+.table-note {
+  display: block;
+  margin: 0.5rem 0;
+}
+
+.order-tabs {
+  display: block;
+  margin-bottom: 1rem;
+}
+
+/* The panel number spans its device rows; it sits at the top of the group. */
+.order-devices .panel-cell {
+  vertical-align: top;
+}
+
 .table-wrap {
   overflow-x: auto;
   margin-bottom: 2rem;
@@ -500,3 +520,4 @@ ix-card {
 .conflicts code {
   font: var(--si-sys-typography-code);
 }
+
