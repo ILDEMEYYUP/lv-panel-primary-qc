@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { AppShell } from './components/AppShell.jsx';
+import { HomePage } from './pages/HomePage.jsx';
 import { OrderPage } from './pages/OrderPage.jsx';
 import { OrdersPage } from './pages/OrdersPage.jsx';
 import { PendingPage } from './pages/PendingPage.jsx';
@@ -13,13 +14,13 @@ export function App() {
     <BrowserRouter>
       <Routes>
         <Route element={<AppShell />}>
-          <Route index element={<Navigate to="/orders" replace />} />
+          <Route index element={<HomePage />} />
           <Route path="orders" element={<OrdersPage />} />
           <Route path="orders/:orderNo" element={<OrderPage />} />
           <Route path="orders/:orderNo/panels/:panelNo" element={<WorkspacePage />} />
           <Route path="orders/:orderNo/report" element={<ReportPage />} />
           <Route path="pending" element={<PendingPage />} />
-          <Route path="*" element={<Navigate to="/orders" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
     </BrowserRouter>
