@@ -1,3 +1,4 @@
+import { In } from 'typeorm';
 import { dataSource } from '../db/dataSource.js';
 import { Device } from '../db/entities/Device.js';
 import { DeviceField } from '../db/entities/DeviceField.js';
@@ -11,6 +12,8 @@ import { HttpError, isUuid } from '../errors.js';
 const MAX_LENGTH = { tag: 50, designation: 50, yellowLabel: 200 };
 const MAX_FIELD_LENGTH = 500;
 const MAX_REVIEWER_LENGTH = 100;
+// Photos approved together as one device (the sides of one breaker uploaded at once).
+const MAX_GROUP_SIZE = 20;
 
 // Operatörün onayladığı değerleri cihaz kaydına yazar (proje dokümanı §3.2, §4.3).
 // Tamamı tek transaction: cihaz bul/oluştur → değerleri birleştir → görselin alanlarını ve
@@ -21,43 +24,71 @@ const MAX_REVIEWER_LENGTH = 100;
 //    görsel yalnızca bu yolla ve yalnızca bağlı olduğu cihaz için yeniden gönderilebilir.
 // deviceId verilirse cihaz mergeKey ile aranmaz, o cihaz kullanılır: ID No'su görünmeyen bir kare (ör. yalnızca
 // sarı etiketli ön yüz) operatörün seçtiği, aynı panodaki mevcut cihaza eklenir. Karede ID No da varsa aynı olmalıdır.
+// Group approval: imageIds (instead of imageId) are photos of one device approved together — e.g. the front,
+// back and side of a breaker uploaded at once. They must be of the same type and panel; one device is written,
+// every photo gets the review and is taken off the queue. sources names the photo each value came from
+// (device_fields.sourceImageId); a value without one is credited to the first photo.
 export async function commitDevice(body) {
-  const { imageId, deviceType, values, mergeKey, deviceId, confirmMove, reviewedBy, overwrite } = parseRequest(body);
+  const { imageIds, sources, deviceType, values, mergeKey, deviceId, confirmMove, reviewedBy, overwrite } =
+    parseRequest(body);
 
   return dataSource.transaction(async (manager) => {
-    const image = await manager.getRepository(Image).findOne({ where: { id: imageId }, relations: { fields: true } });
-    if (!image) throw new HttpError(404, 'IMAGE_NOT_FOUND', 'Image not found.');
-    const resolving = image.status === IMAGE_STATUS.REVIEWED;
-    if (resolving && overwrite.size === 0) {
-      throw new HttpError(409, 'IMAGE_ALREADY_REVIEWED', 'This image has already been reviewed.');
+    const images = await loadImages(manager, imageIds);
+    const reviewed = images.filter((image) => image.status === IMAGE_STATUS.REVIEWED).length;
+    // Approved photos are sent again only to write a conflicting value ("Yeniyi yaz"), all of them together.
+    const resolving = reviewed === images.length;
+    if ((resolving && overwrite.size === 0) || (reviewed > 0 && !resolving)) {
+      throw new HttpError(
+        409,
+        'IMAGE_ALREADY_REVIEWED',
+        images.length === 1 ? 'This image has already been reviewed.' : 'An image of this group has already been reviewed.',
+      );
     }
-    if (image.deviceType !== deviceType) {
-      throw new HttpError(400, 'DEVICE_TYPE_MISMATCH', `The image was uploaded as ${image.deviceType}, not ${deviceType}.`);
+    for (const image of images) {
+      if (image.deviceType !== deviceType) {
+        throw new HttpError(400, 'DEVICE_TYPE_MISMATCH', `The image was uploaded as ${image.deviceType}, not ${deviceType}.`);
+      }
+      if (!image.panelId) {
+        throw new HttpError(400, 'IMAGE_HAS_NO_PANEL', 'A device can only be recorded for an image uploaded to a panel.');
+      }
     }
-    if (!image.panelId) {
-      throw new HttpError(400, 'IMAGE_HAS_NO_PANEL', 'A device can only be recorded for an image uploaded to a panel.');
+    const { panelId } = images[0];
+    if (images.some((image) => image.panelId !== panelId)) {
+      throw new HttpError(400, 'IMAGES_IN_DIFFERENT_PANELS', 'Images approved together must belong to the same panel.');
     }
 
     const found = deviceId
-      ? await findChosenDevice(manager, { deviceId, deviceType, mergeKey, panelId: image.panelId })
-      : await findOrCreateDevice(manager, { deviceType, mergeKey, panelId: image.panelId, confirmMove, reviewedBy });
+      ? await findChosenDevice(manager, { deviceId, deviceType, mergeKey, panelId })
+      : await findOrCreateDevice(manager, { deviceType, mergeKey, panelId, confirmMove, reviewedBy });
     const { device, created, moved } = found;
     // A photo added to a chosen device carries that device's ID No from now on (recorded as corrected).
     if (deviceId) values[DEVICE_TYPES[deviceType].mergeKey] = device.mergeKey;
     // Onaylanmış görsel başka bir cihaza yazılamaz (açılan/taşınan kayıt transaction ile geri alınır).
-    if (resolving && device.id !== image.deviceId) {
+    if (resolving && images.some((image) => device.id !== image.deviceId)) {
       throw new HttpError(409, 'IMAGE_ALREADY_REVIEWED', 'This image has already been reviewed for another device.');
     }
-    const { filled, overwritten, conflicts } = await mergeValues(manager, device, values, imageId, overwrite);
+    const sourceOf = (key) => sources.get(key) ?? imageIds[0];
+    const { filled, overwritten, conflicts } = await mergeValues(manager, device, values, sourceOf, overwrite);
     if (overwritten.length > 0) {
       console.info(
         `[devices] overwrote ${overwritten.map((o) => `${o.key} ${o.previous} → ${o.value}`).join(', ')} on device ${device.id} (${device.mergeKey})${reviewedBy ? `, by ${reviewedBy}` : ''}`,
       );
     }
-    await recordReview(manager, image, values, reviewedBy);
-    await manager.update(Image, image.id, { deviceId: device.id, status: IMAGE_STATUS.REVIEWED });
+    for (const image of images) await recordReview(manager, image, values, reviewedBy);
+    await manager.update(Image, { id: In(imageIds) }, { deviceId: device.id, status: IMAGE_STATUS.REVIEWED });
 
     return { deviceId: device.id, created, moved, filled, overwritten, conflicts };
+  });
+}
+
+// The images in the order they were sent (the first one is credited with values that name no source).
+async function loadImages(manager, imageIds) {
+  const images = await manager.getRepository(Image).find({ where: { id: In(imageIds) }, relations: { fields: true } });
+  const byId = new Map(images.map((image) => [image.id.toLowerCase(), image]));
+  return imageIds.map((id) => {
+    const image = byId.get(id);
+    if (!image) throw new HttpError(404, 'IMAGE_NOT_FOUND', 'Image not found.', imageIds.length > 1 ? { imageId: id } : undefined);
+    return image;
   });
 }
 
@@ -122,7 +153,7 @@ async function findOrCreateDevice(manager, { deviceType, mergeKey, panelId, conf
 
 // Her değer için: kayıtta yoksa yazılır (filled), aynıysa dokunulmaz, farklıysa yazılmaz (conflicts) —
 // operatör o alan için "yeniyi yaz" dediyse (overwrite) yazılır (overwritten). Boş gelen değer hiçbir şeyi silmez.
-async function mergeValues(manager, device, values, imageId, overwrite) {
+async function mergeValues(manager, device, values, sourceOf, overwrite) {
   const filled = [];
   const overwritten = [];
   const conflicts = [];
@@ -153,7 +184,7 @@ async function mergeValues(manager, device, values, imageId, overwrite) {
     if (DEVICE_COLUMNS.includes(key)) continue;
     const row = stored.get(key);
     if (shouldWrite(key, row?.value ?? null, incoming)) {
-      await fieldRepo.save({ ...row, deviceId: device.id, key, value: incoming, sourceImageId: imageId });
+      await fieldRepo.save({ ...row, deviceId: device.id, key, value: incoming, sourceImageId: sourceOf(key) });
     }
   }
   return { filled, overwritten, conflicts };
@@ -183,6 +214,8 @@ async function recordReview(manager, image, values, reviewedBy) {
 function parseRequest(body) {
   const {
     imageId,
+    imageIds: rawImageIds,
+    sources: rawSources = {},
     deviceType,
     fields = {},
     deviceId = null,
@@ -191,7 +224,7 @@ function parseRequest(body) {
     resolveConflicts = {},
   } = body ?? {};
 
-  if (!isUuid(imageId)) throw new HttpError(404, 'IMAGE_NOT_FOUND', 'Image not found.');
+  const imageIds = parseImageIds(rawImageIds, imageId);
   if (!isDeviceType(deviceType)) throw new HttpError(400, 'INVALID_DEVICE_TYPE', 'Unknown device type.');
   const definition = DEVICE_TYPES[deviceType];
   if (!definition.mergeKey) {
@@ -266,7 +299,8 @@ function parseRequest(body) {
   }
 
   return {
-    imageId: imageId.toLowerCase(),
+    imageIds,
+    sources: parseSources(rawSources, known, imageIds),
     deviceType,
     values,
     mergeKey,
@@ -275,4 +309,36 @@ function parseRequest(body) {
     reviewedBy: reviewer,
     overwrite,
   };
+}
+
+// imageIds for a group approval, else the single imageId; lowercased, distinct.
+function parseImageIds(imageIds, imageId) {
+  if (imageIds === undefined) {
+    if (!isUuid(imageId)) throw new HttpError(404, 'IMAGE_NOT_FOUND', 'Image not found.');
+    return [imageId.toLowerCase()];
+  }
+  if (!Array.isArray(imageIds) || imageIds.length === 0 || imageIds.length > MAX_GROUP_SIZE) {
+    throw new HttpError(400, 'INVALID_IMAGE_IDS', `imageIds must list 1 to ${MAX_GROUP_SIZE} images.`);
+  }
+  if (!imageIds.every(isUuid)) throw new HttpError(404, 'IMAGE_NOT_FOUND', 'Image not found.');
+  const ids = imageIds.map((id) => id.toLowerCase());
+  if (new Set(ids).size !== ids.length) throw new HttpError(400, 'INVALID_IMAGE_IDS', 'imageIds must not repeat an image.');
+  return ids;
+}
+
+// sources: { fieldKey: imageId } — which photo of the request each value was taken from.
+function parseSources(sources, known, imageIds) {
+  if (typeof sources !== 'object' || sources === null || Array.isArray(sources)) {
+    throw new HttpError(400, 'INVALID_SOURCE', 'sources must be an object.');
+  }
+  const parsed = new Map();
+  for (const [key, id] of Object.entries(sources)) {
+    if (!known.has(key)) throw new HttpError(400, 'UNKNOWN_FIELD', `${key} is not a field of this device type.`, { field: key });
+    const imageId = typeof id === 'string' ? id.toLowerCase() : null;
+    if (!imageIds.includes(imageId)) {
+      throw new HttpError(400, 'INVALID_SOURCE', `The source of ${key} must be one of the images.`, { field: key });
+    }
+    parsed.set(key, imageId);
+  }
+  return parsed;
 }

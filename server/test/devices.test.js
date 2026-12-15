@@ -502,3 +502,126 @@ describe('POST /api/devices/commit with deviceId — adding a photo to an existi
   });
 });
 
+describe('POST /api/devices/commit with imageIds — one device from photos approved together', () => {
+  const sourceOf = (device, key) => device.fields.find((f) => f.key === key)?.sourceImageId;
+  const imageOf = async (id) => (await fetch(`${baseUrl}/images/${id}`)).json();
+  const pendingCount = async () => (await (await fetch(`${baseUrl}/images/pending/count`)).json()).count;
+
+  it('records the front, back and side as one device, each value from its photo, and clears the queue', async () => {
+    const [front, back, side] = [await upload(), await upload(), await upload()];
+    const pendingBefore = await pendingCount();
+    const ID = 'OE/260000000901';
+    const { status, body } = await commit({
+      imageIds: [front.id, back.id, side.id],
+      deviceType: 'circuit_breaker',
+      fields: {
+        yellowLabel: '-QA1 -LBB09',
+        tag: 'QA1',
+        designation: 'LBB09',
+        idNo: ID,
+        ratedCurrent: '5000A',
+        productCode: '3WA1350-5FE61-1AA4',
+      },
+      sources: {
+        yellowLabel: front.id,
+        tag: front.id,
+        designation: front.id,
+        idNo: back.id,
+        ratedCurrent: front.id,
+        productCode: side.id,
+      },
+    });
+    assert.equal(status, 200);
+    assert.equal(body.created, true);
+    assert.equal(await deviceCount(ID), 1);
+    assert.equal(body.device.complete, true);
+    assert.equal(sourceOf(body.device, 'idNo'), back.id);
+    assert.equal(sourceOf(body.device, 'productCode'), side.id);
+    assert.equal(sourceOf(body.device, 'ratedCurrent'), front.id);
+
+    for (const image of [front, back, side]) {
+      const stored = await imageOf(image.id);
+      assert.deepEqual([stored.status, stored.deviceId], ['reviewed', body.device.id]);
+      assert.equal(stored.fields.find((f) => f.key === 'idNo').reviewedValue, ID);
+    }
+    assert.equal(await pendingCount(), pendingBefore - 3);
+  });
+
+  it('credits a value without a named source to the first photo', async () => {
+    const [first, second] = [await upload(), await upload()];
+    const { body } = await commit({
+      imageIds: [first.id, second.id],
+      deviceType: 'circuit_breaker',
+      fields: { idNo: 'OE/260000000902', ratedCurrent: '1000A' },
+    });
+    assert.equal(sourceOf(body.device, 'ratedCurrent'), first.id);
+  });
+
+  it('still asks before moving a device of another panel, and moves the whole group on confirmation', async () => {
+    const ID = 'OE/260000000903';
+    await commit({ imageId: (await upload({ panelNo: '5' })).id, deviceType: 'circuit_breaker', fields: { idNo: ID } });
+    const ids = [(await upload()).id, (await upload()).id];
+    const refused = await commit({ imageIds: ids, deviceType: 'circuit_breaker', fields: { idNo: ID } });
+    assert.deepEqual([refused.status, refused.body.error.code], [409, 'DEVICE_EXISTS_IN_ANOTHER_PANEL']);
+    // Nothing was written: both photos still wait.
+    for (const id of ids) assert.equal((await imageOf(id)).status, 'uploaded');
+
+    const moved = await commit({ imageIds: ids, deviceType: 'circuit_breaker', fields: { idNo: ID }, confirmMove: true });
+    assert.equal(moved.body.moved, true);
+    for (const id of ids) assert.equal((await imageOf(id)).deviceId, moved.body.device.id);
+  });
+
+  it('keeps "Yeniyi yaz" working for the group', async () => {
+    const ID = 'OE/260000000904';
+    await commit({ imageId: (await upload()).id, deviceType: 'circuit_breaker', fields: { idNo: ID, ratedCurrent: '1000A' } });
+    const request = {
+      imageIds: [(await upload()).id, (await upload()).id],
+      deviceType: 'circuit_breaker',
+      fields: { idNo: ID, ratedCurrent: '1600A' },
+    };
+    const first = await commit(request);
+    assert.deepEqual(first.body.conflicts, [{ key: 'ratedCurrent', existing: '1000A', incoming: '1600A' }]);
+    const resolved = await commit({ ...request, resolveConflicts: { ratedCurrent: 'incoming' } });
+    assert.equal(resolved.status, 200);
+    assert.equal(valueOf(resolved.body.device, 'ratedCurrent'), '1600A');
+    assert.equal(sourceOf(resolved.body.device, 'ratedCurrent'), request.imageIds[0]);
+  });
+
+  it('refuses a group with a reviewed photo, photos of two panels or two types, and bad ids or sources', async () => {
+    const reviewed = await upload();
+    await commit({ imageId: reviewed.id, deviceType: 'circuit_breaker', fields: { idNo: 'OE/260000000905' } });
+    const fresh = await upload();
+    const mixed = await commit({ imageIds: [fresh.id, reviewed.id], deviceType: 'circuit_breaker', fields: { idNo: 'OE/260000000905' } });
+    assert.deepEqual([mixed.status, mixed.body.error.code], [409, 'IMAGE_ALREADY_REVIEWED']);
+    assert.equal((await imageOf(fresh.id)).status, 'uploaded');
+
+    const otherPanel = await upload({ panelNo: '5' });
+    const panels = await commit({ imageIds: [fresh.id, otherPanel.id], deviceType: 'circuit_breaker', fields: { idNo: 'OE/260000000906' } });
+    assert.deepEqual([panels.status, panels.body.error.code], [400, 'IMAGES_IN_DIFFERENT_PANELS']);
+
+    const ct = await upload({ deviceType: 'current_transformer' });
+    const types = await commit({ imageIds: [fresh.id, ct.id], deviceType: 'circuit_breaker', fields: { idNo: 'OE/260000000906' } });
+    assert.deepEqual([types.status, types.body.error.code], [400, 'DEVICE_TYPE_MISMATCH']);
+
+    const unknown = await commit({
+      imageIds: [fresh.id, '00000000-0000-0000-0000-000000000000'],
+      deviceType: 'circuit_breaker',
+      fields: { idNo: 'OE/260000000906' },
+    });
+    assert.deepEqual([unknown.status, unknown.body.error.code], [404, 'IMAGE_NOT_FOUND']);
+
+    for (const imageIds of [[], [fresh.id, fresh.id], 'x']) {
+      const bad = await commit({ imageIds, deviceType: 'circuit_breaker', fields: { idNo: 'OE/260000000906' } });
+      assert.deepEqual([bad.status, bad.body.error.code], [400, 'INVALID_IMAGE_IDS'], JSON.stringify(imageIds));
+    }
+    const badSource = await commit({
+      imageIds: [fresh.id],
+      deviceType: 'circuit_breaker',
+      fields: { idNo: 'OE/260000000906' },
+      sources: { idNo: ct.id },
+    });
+    assert.deepEqual([badSource.status, badSource.body.error.code, badSource.body.field], [400, 'INVALID_SOURCE', 'idNo']);
+    // None of the refusals touched the photo.
+    assert.equal((await imageOf(fresh.id)).status, 'uploaded');
+  });
+});
