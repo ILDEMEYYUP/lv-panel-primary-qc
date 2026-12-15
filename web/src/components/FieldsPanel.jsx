@@ -27,6 +27,7 @@ export function FieldsPanel({
   onChange,
   fieldErrors,
   submitting,
+  locked = false,
   onSubmit,
   onSkip,
   devices = [],
@@ -49,8 +50,9 @@ export function FieldsPanel({
   const inputs = useRef({});
   const collect = () =>
     Object.fromEntries(deviceType.fields.map(({ key }) => [key, inputs.current[key]?.value ?? shownValue(key)]));
+  // locked: the server refused these values; the same request is not sent again until a value changes.
   const submit = () => {
-    if (!canSubmit) return;
+    if (!canSubmit || locked) return;
     onSubmit(collect());
   };
   if (collectRef) collectRef.current = canSubmit ? collect : null;
@@ -137,7 +139,8 @@ export function FieldsPanel({
                     invalidText={level === 'danger' ? explanation : undefined}
                     onValueChange={(e) => onChange(definition.key, e.detail)}
                     // Enter on the last field submits: the operator's hands stay on the keyboard.
-                    onKeyDown={index === lastIndex ? (e) => e.key === 'Enter' && submit() : undefined}
+                    // A held key repeats; only the first press counts.
+                    onKeyDown={index === lastIndex ? (e) => e.key === 'Enter' && !e.repeat && submit() : undefined}
                   />
                   {scored && <ScoreBadge score={notInPhoto ? null : field.score} />}
                 </div>
@@ -158,7 +161,7 @@ export function FieldsPanel({
 
       {deviceType.mergeKey && (
         <div className="actions">
-          <IxButton className="actions-primary" disabled={!canSubmit} loading={submitting} onClick={submit}>
+          <IxButton className="actions-primary" disabled={!canSubmit || locked} loading={submitting} onClick={submit}>
             Onayla ve kaydet
           </IxButton>
           {/* Skipping never calls the server: the image stays in the pending queue. */}
@@ -176,6 +179,12 @@ export function FieldsPanel({
             Atla
           </IxButton>
         </div>
+      )}
+      {locked && (
+        <IxTypography format="body-sm" textColor="warning">
+          Bu değerler kaydedilemedi; aynı değerlerle tekrar gönderilmez. Bir değeri düzelt ya da aşağıdaki seçeneklerden
+          birini kullan.
+        </IxTypography>
       )}
     </>
   );

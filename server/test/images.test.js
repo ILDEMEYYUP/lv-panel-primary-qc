@@ -596,6 +596,57 @@ describe('Upload batch: one ID No read in the batch stands in for the photos wit
   }
   const idNoOf = (image) => image.fields.find((f) => f.key === 'idNo');
 
+  // The acceptance case of the "Birleşik cihaz" view, end to end: the real API records go through the web's
+  // group logic (web/src/lib/deviceGroup.js, the code the workspace runs) and its approval goes back to the API.
+  it('turns the front, back and side of one breaker into one device approved once', async () => {
+    const { findGroup, groupApproval, mergeGroupFields } = await import('../../web/src/lib/deviceGroup.js');
+    const ID = 'OE/260000000811';
+    const images = await uploadBatch([
+      { ...nothing, yellowLabel: read('-QA1 -LBB11'), ratedCurrent: read('5000A') },
+      { ...nothing, idNo: read(ID) },
+      { ...nothing, productCode: read('3WA1350-5FE61-1AA4'), productOptions: read('Z B40 D80 F40') },
+    ]);
+    const [front, back, side] = images;
+    const pendingBefore = (await (await fetch(`${baseUrl}/images/pending/count`)).json()).count;
+
+    // The workspace's rows, newest first as in its grid.
+    const rows = [...images].reverse().map((image) => ({ key: image.id, status: 'uploaded', uploadBatch: image.uploadBatch, image }));
+    const breaker = (await (await fetch(`${baseUrl}/device-types`)).json()).find((t) => t.key === 'circuit_breaker');
+    const group = findGroup(rows, back.id, breaker);
+    assert.deepEqual(group.members.map((m) => [m.row.key, m.label]), [[front.id, '1/3'], [back.id, '2/3'], [side.id, '3/3']]);
+
+    // One device on the right: the yellow label from one photo, the ID No from another, the MLFB from the third.
+    const merged = Object.fromEntries(mergeGroupFields(group, breaker).map((m) => [m.key, m]));
+    assert.deepEqual([merged.yellowLabel.value, merged.yellowLabel.source.label], ['-QA1 -LBB11', '1/3']);
+    assert.deepEqual([merged.idNo.value, merged.idNo.source.label], [ID, '2/3']);
+    assert.deepEqual([merged.productCode.value, merged.productCode.source.label], ['3WA1350-5FE61-1AA4', '3/3']);
+    assert.ok(Object.values(merged).every((m) => !m.conflict));
+
+    // Approved once.
+    const { fields, sources, unresolved } = groupApproval(Object.values(merged), {});
+    assert.deepEqual(unresolved, []);
+    const res = await fetch(`${baseUrl}/devices/commit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ imageIds: group.members.map((m) => m.row.image.id), sources, deviceType: 'circuit_breaker', fields }),
+    });
+    assert.equal(res.status, 200);
+    const { device, created } = await res.json();
+    assert.equal(created, true);
+    const [{ n }] = await dataSource.query('SELECT COUNT(*) AS n FROM devices WHERE mergeKey = @0', [ID]);
+    assert.equal(n, 1);
+    const sourceOf = (key) => device.fields.find((f) => f.key === key)?.sourceImageId;
+    assert.deepEqual([sourceOf('idNo'), sourceOf('productCode'), sourceOf('ratedCurrent')], [back.id, side.id, front.id]);
+    assert.deepEqual([device.yellowLabel, device.tag, device.designation], ['-QA1 -LBB11', 'QA1', 'LBB11']);
+
+    // All three photos off the queue.
+    for (const image of images) {
+      const stored = await (await fetch(`${baseUrl}/images/${image.id}`)).json();
+      assert.deepEqual([stored.status, stored.deviceId], ['reviewed', device.id]);
+    }
+    assert.equal((await (await fetch(`${baseUrl}/images/pending/count`)).json()).count, pendingBefore - 3);
+  });
+
   it('suggests the one ID No to the other photos at score 30, and one device results on approval', async () => {
     const ID = 'OE/260000000801';
     // The ID No is read on the second photo: the first one, read earlier, is updated afterwards.

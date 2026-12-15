@@ -19,6 +19,7 @@ import { getDeviceTypes, getImage, uploadImage } from '../api/images.js';
 import { getPanel, listPanelDevices, listPanelImages } from '../api/orders.js';
 import { DevicesPanel } from '../components/DevicesPanel.jsx';
 import { FieldsPanel } from '../components/FieldsPanel.jsx';
+import { GroupFieldsPanel } from '../components/GroupFieldsPanel.jsx';
 import { PageBreadcrumb } from '../components/PageBreadcrumb.jsx';
 import { PhotoList } from '../components/PhotoList.jsx';
 import { PhotoViewer } from '../components/PhotoViewer.jsx';
@@ -31,6 +32,8 @@ import {
   fieldLabel,
   isQualityRejection,
 } from '../lib/labels.js';
+import { anotherPanelConflict, locksResubmit, moveHereLabel } from '../lib/commitErrors.js';
+import { findGroup, mergeGroupFields } from '../lib/deviceGroup.js';
 import { notifyPendingChanged } from '../lib/pending.js';
 import { orderPath, panelPath } from '../lib/routes.js';
 
@@ -65,6 +68,13 @@ export function WorkspacePage() {
   // The conflict whose incoming value is being written ("Yeniyi yaz").
   const [resolvingKey, setResolvingKey] = useState(null);
   const [moveConflict, setMoveConflict] = useState(null);
+  // The photo whose values the server refused (4xx): approving it again is locked until a value changes,
+  // so the same request is not sent over and over.
+  const [lockedKey, setLockedKey] = useState(null);
+  // One approval at a time; state updates too late to stop a quick second click or a repeated Enter.
+  const approving = useRef(false);
+  // The group whose photo-by-photo form is open under the "Birleşik cihaz" panel (for corrections).
+  const [singleFormFor, setSingleFormFor] = useState(null);
   // Photos stored but not read automatically: the operator types their values.
   const [unread, setUnread] = useState([]);
   // Panel label photos whose read order/panel number the operator has confirmed as wrong.
@@ -89,6 +99,11 @@ export function WorkspacePage() {
     setSelectedKey(null);
     setDrafts({});
     setDevices([]);
+    // "Pano 11'e git" opens another panel in this same page: nothing of the last panel's approval stays.
+    setMoveConflict(null);
+    setLockedKey(null);
+    setFieldErrors({});
+    setResult(null);
 
     Promise.all([getPanel(orderNo, panelNo), listPanelImages(orderNo, panelNo), listPanelDevices(orderNo, panelNo)])
       .then(([p, images, panelDevices]) => {
@@ -138,6 +153,9 @@ export function WorkspacePage() {
   const awaitingCount = rows?.filter((row) => row.status === 'uploaded' && row.image.status !== 'reviewed').length ?? 0;
   const selected = rows?.find((row) => row.key === selectedKey && row.status === 'uploaded');
   const typeDefinition = deviceTypes.find((type) => type.key === deviceType);
+  // Photos of one batch read as one device: approved together by default (lib/deviceGroup.js).
+  const group = typeDefinition && rows ? findGroup(rows, selectedKey, typeDefinition) : null;
+  const merged = group ? mergeGroupFields(group, typeDefinition) : null;
   const mismatches =
     selected && !dismissedMismatches.has(selected.image.id) ? (selected.image.labelMismatches ?? []) : [];
   // Values typed without a photo are kept per device type, so switching types does not mix them.
@@ -163,6 +181,8 @@ export function WorkspacePage() {
 
   // The form's current values, read from its inputs (FieldsPanel); null while nothing can be approved.
   const collectFields = useRef(null);
+  // FieldsPanel sets this while it is shown; without it nothing may be sent from a form that is gone.
+  if (group && singleFormFor !== group.key) collectFields.current = null;
   // The one path for adding the selected photo to a chosen device: the dropdown next to the approve
   // button and the link in the devices table both call it.
   // An ID No suggested by the upload batch belongs to that batch's device: it is not sent when the
@@ -284,9 +304,18 @@ export function WorkspacePage() {
     if (selected && selected.image.deviceType !== type) setSelectedKey(null);
   }
 
+  // The source mark of a group field: the photo is shown on the left and marked in the grid. The group,
+  // its values and any open question stay as they are.
+  function showPhoto(key) {
+    setSelectedKey(key);
+  }
+
   // The next photo still waiting for review, after the current one in list order (wrapping around).
-  function nextPendingKey(currentRows, currentKey) {
-    const pending = currentRows.filter((r) => r.status === 'uploaded' && r.image.status !== 'reviewed');
+  // skipKeys: photos to pass over too (the rest of a skipped group).
+  function nextPendingKey(currentRows, currentKey, skipKeys = new Set()) {
+    const pending = currentRows.filter(
+      (r) => r.status === 'uploaded' && r.image.status !== 'reviewed' && !skipKeys.has(r.key),
+    );
     const index = currentRows.findIndex((r) => r.key === currentKey);
     return (
       pending.find((r) => currentRows.indexOf(r) > index)?.key ??
@@ -298,25 +327,33 @@ export function WorkspacePage() {
   // Approve: one request; a 409 is answered by the operator and the same request is sent again
   // with confirmMove. Conflicting values are not an error: the rest was saved, the operator sees what was not.
   // deviceId adds the photo to that device of this panel instead of finding it by the ID No.
-  async function approve(fields, { confirmMove = false, deviceId } = {}) {
+  // together: a group approval — { key, rowKeys, imageIds, sources } — every photo of it in one request.
+  async function approve(fields, { confirmMove = false, deviceId, together } = {}) {
+    if (approving.current) return;
+    approving.current = true;
     const row = selected;
+    const rowKeys = together?.rowKeys ?? [row.key];
+    const formKey = together?.key ?? row.key;
+    const images = together ? { imageIds: together.imageIds, sources: together.sources } : { imageId: row.image.id };
     setSubmitting(true);
     setError(null);
     setFieldErrors({});
     setMoveConflict(null);
     setResult(null);
     try {
-      const outcome = await commitDevice({
-        imageId: row.image.id,
-        deviceType: row.image.deviceType,
-        fields,
-        deviceId,
-        confirmMove,
-      });
-      const image = await getImage(row.image.id);
-      const nextRows = rows.map((r) => (r.key === row.key ? { ...r, image } : r));
+      const outcome = await commitDevice({ ...images, deviceType: row.image.deviceType, fields, deviceId, confirmMove });
+      const approved = new Map(
+        await Promise.all(
+          rowKeys.map(async (key) => [key, await getImage(rows.find((r) => r.key === key).image.id)]),
+        ),
+      );
+      const nextRows = rows.map((r) => (approved.has(r.key) ? { ...r, image: approved.get(r.key) } : r));
       setRows(nextRows);
-      setDrafts((current) => ({ ...current, [row.key]: undefined }));
+      setDrafts((current) => ({
+        ...current,
+        [formKey]: undefined,
+        ...Object.fromEntries(rowKeys.map((key) => [key, undefined])),
+      }));
       // The request is kept: "Yeniyi yaz" sends it again for one conflicting field.
       // A clean approval is a toast: nothing to decide. Conflicts stay on the page as a message bar
       // with the Kayıtlıyı tut / Yeniyi yaz buttons.
@@ -327,7 +364,7 @@ export function WorkspacePage() {
       } else {
         setResult({
           ...outcome,
-          request: { imageId: row.image.id, deviceType: row.image.deviceType, fields, deviceId },
+          request: { ...images, deviceType: row.image.deviceType, fields, deviceId },
           kept: [],
         });
         // The conflict question is at the top of the page; bring it into view after it renders.
@@ -338,8 +375,16 @@ export function WorkspacePage() {
       const next = nextPendingKey(nextRows, row.key);
       if (next) selectPhoto(next, { keepResult: true });
     } catch (err) {
-      if (err.code === 'DEVICE_EXISTS_IN_ANOTHER_PANEL') {
-        setMoveConflict({ fields, existing: err.body.existingDevice });
+      if (locksResubmit(err)) setLockedKey(formKey);
+      const keyField = typeDefinition?.mergeKey;
+      const conflict = anotherPanelConflict(err, { deviceType: row.image.deviceType, mergeKey: keyField });
+      if (conflict) {
+        // Said three times on purpose: a toast where the operator is looking, the reason under the ID No and
+        // the choices right under the form.
+        setMoveConflict({ fields, options: { deviceId, together }, ...conflict });
+        if (keyField) setFieldErrors({ [keyField]: conflict.fieldMessage });
+        showToast({ type: 'warning', title: conflict.title, message: conflict.message });
+        requestAnimationFrame(() => document.querySelector('.move-conflict')?.scrollIntoView({ block: 'nearest' }));
       } else if (fieldErrorText(err)) {
         setFieldErrors({ [err.body.field]: fieldErrorText(err) });
       } else {
@@ -347,10 +392,11 @@ export function WorkspacePage() {
       }
       // Adding to a device is started from the devices table, far from the form and the page top:
       // the reason is also shown where the operator is looking.
-      if (deviceId) {
+      if (deviceId && !conflict) {
         showToast({ type: 'error', title: 'Fotoğraf cihaza eklenemedi', message: fieldErrorText(err) ?? errorText(err) });
       }
     } finally {
+      approving.current = false;
       setSubmitting(false);
     }
   }
@@ -387,10 +433,11 @@ export function WorkspacePage() {
     }
   }
 
+  // Skipping a group passes over all of its photos.
   function skip() {
     setResult(null);
     setMoveConflict(null);
-    const next = nextPendingKey(rows, selectedKey);
+    const next = nextPendingKey(rows, selectedKey, new Set(group?.members.map((m) => m.row.key)));
     if (next) selectPhoto(next);
     else setSelectedKey(null);
   }
@@ -399,10 +446,13 @@ export function WorkspacePage() {
     setRows((current) => current.filter((row) => row.key !== key));
   }
 
-  function changeField(fieldKey, value) {
+  // formKey: the photo's form, or the group's ("group:<batch>").
+  function changeField(fieldKey, value, formKey = draftKey) {
+    // Changed values are a new request: approving is possible again.
+    if (formKey === lockedKey) setLockedKey(null);
     setDrafts((current) => ({
       ...current,
-      [draftKey]: { ...current[draftKey], [fieldKey]: value },
+      [formKey]: { ...current[formKey], [fieldKey]: value },
     }));
   }
 
@@ -448,8 +498,9 @@ export function WorkspacePage() {
       <DevicesPanel
         devices={devices}
         deviceTypes={deviceTypes}
+        // A single photo is added to a device from its own form; while the group form stands in for it, not at all.
         assignPhoto={
-          selected && selected.image.status !== 'reviewed'
+          selected && selected.image.status !== 'reviewed' && (!group || singleFormFor === group.key)
             ? { name: selected.image.original.name, deviceType: selected.image.deviceType }
             : null
         }
@@ -474,34 +525,6 @@ export function WorkspacePage() {
       {error && (
         <IxMessageBar type="danger" className="page-message" onClosedChange={() => setError(null)}>
           {error}
-        </IxMessageBar>
-      )}
-
-      {moveConflict && (
-        <IxMessageBar type="warning" className="page-message" persistent>
-          <div className="message-body">
-            {/* Worded without Turkish case suffixes on numbers ("Pano 6'ya", "Pano 9'a" vary by number). */}
-            <span>
-              Bu {fieldLabel(typeDefinition?.mergeKey)} başka bir panoda kayıtlı:{' '}
-              <strong>
-                {moveConflict.existing.orderNo !== orderNo && `Sipariş ${moveConflict.existing.orderNo} · `}
-                Pano {moveConflict.existing.panelNo}
-              </strong>
-              . Yanlış pano mu seçtiniz, yoksa cihaz taşındı mı?
-            </span>
-            <span className="message-actions">
-              <IxButton
-                variant="secondary"
-                loading={submitting}
-                onClick={() => approve(moveConflict.fields, { confirmMove: true })}
-              >
-                Bu panoya taşı (Pano {panelNo})
-              </IxButton>
-              <IxButton variant="tertiary" onClick={() => setMoveConflict(null)}>
-                Vazgeç
-              </IxButton>
-            </span>
-          </div>
         </IxMessageBar>
       )}
 
@@ -610,7 +633,45 @@ export function WorkspacePage() {
         </section>
 
         <section className="workspace-column">
-          {typeDefinition && (
+          {group && (
+            <>
+              <GroupFieldsPanel
+                key={group.key}
+                group={group}
+                merged={merged}
+                deviceType={typeDefinition}
+                edits={drafts[group.key] ?? {}}
+                onChange={(fieldKey, value) => changeField(fieldKey, value, group.key)}
+                fieldErrors={fieldErrors}
+                selectedKey={selectedKey}
+                onShowPhoto={showPhoto}
+                submitting={submitting}
+                locked={lockedKey === group.key}
+                onSubmit={({ fields, sources }) =>
+                  approve(fields, {
+                    together: {
+                      key: group.key,
+                      rowKeys: group.members.map((m) => m.row.key),
+                      imageIds: group.members.map((m) => m.row.image.id),
+                      sources,
+                    },
+                  })
+                }
+                onSkip={skip}
+              />
+              {/* Photo by photo stays possible, for a photo that needs correcting on its own. */}
+              <IxButton
+                variant="tertiary"
+                className="single-form-toggle"
+                onClick={() => setSingleFormFor(singleFormFor === group.key ? null : group.key)}
+              >
+                {singleFormFor === group.key
+                  ? 'Tek fotoğraf formunu kapat'
+                  : `Seçili fotoğrafı tek başına düzelt ve onayla (${group.members.find((m) => m.row.key === selectedKey)?.label})`}
+              </IxButton>
+            </>
+          )}
+          {typeDefinition && (!group || singleFormFor === group.key) && (
             <FieldsPanel
               key={draftKey}
               deviceType={typeDefinition}
@@ -619,12 +680,23 @@ export function WorkspacePage() {
               onChange={changeField}
               fieldErrors={fieldErrors}
               submitting={submitting}
+              locked={!!selected && selected.key === lockedKey}
               onSubmit={approve}
               onSkip={skip}
               devices={devices.filter((d) => d.deviceType === typeDefinition.key)}
               batchSize={selected?.uploadBatch ? rows.filter((r) => r.uploadBatch === selected.uploadBatch).length : 0}
               onAssign={assignTo}
               collectRef={collectFields}
+            />
+          )}
+          {moveConflict && (
+            <MoveConflict
+              conflict={moveConflict}
+              panelNo={panelNo}
+              submitting={submitting}
+              onGoTo={() => navigate(panelPath(moveConflict.existing))}
+              onMoveHere={() => approve(moveConflict.fields, { ...moveConflict.options, confirmMove: true })}
+              onClose={() => setMoveConflict(null)}
             />
           )}
         </section>
@@ -656,6 +728,32 @@ function LabelMismatch({ mismatches, onOpenRead, onKeepSelected }) {
           </IxButton>
           <IxButton variant="tertiary" onClick={onKeepSelected}>
             Seçili pano doğru
+          </IxButton>
+        </span>
+      </div>
+    </IxMessageBar>
+  );
+}
+
+// The ID No belongs to a device of another panel (409): why, in plain words, and the two ways out — open the
+// panel the device is in (the wrong panel was chosen), or move the device here (it really was moved).
+function MoveConflict({ conflict, panelNo, submitting, onGoTo, onMoveHere, onClose }) {
+  return (
+    <IxMessageBar type="warning" className="page-message move-conflict" persistent>
+      <div className="message-body">
+        <span>
+          {conflict.message} Yanlış pano seçildiyse kayıtlı panoya git; cihaz gerçekten bu panoya taşındıysa cihazı
+          buraya taşı.
+        </span>
+        <span className="message-actions">
+          <IxButton variant="secondary" onClick={onGoTo}>
+            {conflict.goToLabel}
+          </IxButton>
+          <IxButton variant="tertiary" loading={submitting} onClick={onMoveHere}>
+            {moveHereLabel(panelNo)}
+          </IxButton>
+          <IxButton variant="tertiary" disabled={submitting} onClick={onClose}>
+            Vazgeç
           </IxButton>
         </span>
       </div>
