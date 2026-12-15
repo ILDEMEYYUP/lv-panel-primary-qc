@@ -96,7 +96,29 @@ describe('scoreField', () => {
     assert.equal(scoreField({ ...good, value: 'OE/2606036' }).note, 'Format beklenen desene uymuyor: OE/ + 12 rakam');
     assert.equal(scoreField({ ...good, confidence: 0.5 }).note, 'Model emin değil — değeri fotoğrafla karşılaştır');
     assert.match(scoreField({ ...good, lowQuality: true }).note, /kalitesi sınırda/);
-    assert.match(scoreField({ ...good, known: new Set(['OE/260603600079']) }).note, /Kayıtlı değerlerle eşleşmiyor/);
+  });
+
+  it('does not warn about a value that is not recorded yet: a new device has a new ID No', () => {
+    assert.deepEqual(scoreField({ ...good, known: new Set(['OE/260603600079']) }), { score: 85, note: null });
+  });
+
+  it('never shows a success score above a caution note', () => {
+    for (const value of ['OE/260603600069', 'OE/2606036']) {
+      for (const confidence of [0.95, 0.5, null]) {
+        for (const lowQuality of [false, true]) {
+          for (const known of [undefined, new Set(['OE/260603600069']), new Set(['OE/260603600079'])]) {
+            for (const verdict of ['none', 'agrees']) {
+              const ocr = verdict === 'agrees' ? { verdict, ocrValue: value } : { verdict: 'none' };
+              const { score, note } = scoreField({ definition: idNo, value, confidence, known, lowQuality, ocr });
+              if (note) assert.ok(score < 80, `${score} with "${note}"`);
+            }
+          }
+        }
+      }
+    }
+    // A recorded value read confidently from a borderline photo: yellow with the photo note, not green.
+    const borderline = scoreField({ ...good, lowQuality: true, known: new Set([good.value]) });
+    assert.deepEqual(borderline, { score: 79, note: 'Fotoğraf kalitesi sınırda — değeri fotoğrafla karşılaştır' });
   });
 
   it('scores an unread value 0 with a note to type it', () => {

@@ -10,9 +10,15 @@ export const ROWS_PER_PAGE = BLOCK_ROWS * BLOCKS_PER_PAGE;
 export const SECTION_LABELS = ['No &\nRating', 'MLFB'];
 export const EMPTY_PANEL_TEXT = 'PRİMER LİSTEYE YAZILACAK CİHAZ YOKTUR.';
 
-// The breaker's rows within its block; the ID No row is the one filled green.
+// The breaker's rows within its block; the ID No row is the one that may be filled green.
 const BREAKER_ROWS = ['tag', 'designation', 'ratedCurrent', null, 'idNo', 'productCode', 'productOptions', null];
 export const ID_NO_ROW = BREAKER_ROWS.indexOf('idNo');
+
+// Assumption, observed in the reference PL and not stated anywhere: the ID No cell of a 3WA breaker is green,
+// that of a 3VA breaker (panels 15.MA001 / 15.PA001) is not. A breaker without an MLFB is not filled either.
+export function hasGreenIdNo(breaker) {
+  return /^3WA/.test(breaker?.productCode ?? '');
+}
 
 // "PANEL NO:1" for a plain panel number; names such as "15.MA001" are printed as they are.
 export function panelTitle(panelNo) {
@@ -22,7 +28,7 @@ export function panelTitle(panelNo) {
 // The rows of one panel's block. One block per breaker; a panel with more transformers or relays than
 // fit in its blocks gets another block, so nothing is cut off.
 //   { title, empty, rows: [{ mlfb, idNo, ctTag, ctSerial, vtTag, vtSerial, relay }] }
-// idNo marks the green ID No cell.
+// idNo marks the green ID No cell (hasGreenIdNo).
 export function panelBlock(panel) {
   const {
     circuit_breaker: breakers = [],
@@ -40,7 +46,7 @@ export function panelBlock(panel) {
     const key = BREAKER_ROWS[i % BLOCK_ROWS];
     return {
       mlfb: (breaker && key && breaker[key]) || '',
-      idNo: !!breaker && i % BLOCK_ROWS === ID_NO_ROW,
+      idNo: i % BLOCK_ROWS === ID_NO_ROW && hasGreenIdNo(breaker),
       ctTag: cts[i]?.designation ?? '',
       ctSerial: cts[i]?.serialNumber ?? '',
       vtTag: vts[i]?.designation ?? '',

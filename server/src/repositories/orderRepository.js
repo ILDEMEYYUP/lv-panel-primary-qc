@@ -1,4 +1,5 @@
 import { dataSource } from '../db/dataSource.js';
+import { escapeLike } from '../db/sql.js';
 import { PENDING_STATUSES } from '../db/entities/Image.js';
 import { Order } from '../db/entities/Order.js';
 import { Panel } from '../db/entities/Panel.js';
@@ -68,6 +69,7 @@ const ORDER_SUMMARY = `
   WITH ${PANEL_STATS},
   orderPanels AS (
     SELECT orderId, COUNT(*) AS panelCount, SUM(deviceCount) AS deviceCount,
+           SUM(incompleteDeviceCount) AS incompleteDeviceCount,
            SUM(CASE WHEN isEmpty = 1 OR deviceCount > 0 THEN 1 ELSE 0 END) AS coveredPanelCount
     FROM panelStats GROUP BY orderId
   ),
@@ -80,6 +82,7 @@ const ORDER_SUMMARY = `
          ISNULL(op.panelCount, 0) AS panelCount,
          ISNULL(op.coveredPanelCount, 0) AS coveredPanelCount,
          ISNULL(op.deviceCount, 0) AS deviceCount,
+         ISNULL(op.incompleteDeviceCount, 0) AS incompleteDeviceCount,
          ISNULL(oi.imageCount, 0) AS imageCount,
          ISNULL(oi.pendingCount, 0) AS pendingCount
   FROM orders o
@@ -131,16 +134,19 @@ export async function findPanel(orderNo, panelNo) {
   };
 }
 
-function escapeLike(value) {
-  return value.replace(/[\\%_[]/g, (c) => `\\${c}`);
-}
-
-// Durum: hiç cihaz/görsel yoksa başlanmadı; bekleyen görsel yoksa ve her pano ya cihazlı ya da
+// Durum: hiç cihaz/görsel yoksa başlanmadı; bekleyen görsel ve eksik cihaz yoksa ve her pano ya cihazlı ya da
 // "boş" işaretliyse tamamlandı; diğer her durumda devam ediyor. Bekleyen sayısı ayrıca döner.
 function toOrder(row) {
   let status = 'in_progress';
   if (row.deviceCount === 0 && row.imageCount === 0) status = 'not_started';
-  else if (row.pendingCount === 0 && row.panelCount > 0 && row.coveredPanelCount === row.panelCount) status = 'completed';
+  else if (
+    row.pendingCount === 0 &&
+    row.incompleteDeviceCount === 0 &&
+    row.panelCount > 0 &&
+    row.coveredPanelCount === row.panelCount
+  ) {
+    status = 'completed';
+  }
   return {
     orderNo: row.orderNo,
     customer: row.customer,
@@ -155,11 +161,13 @@ function toOrder(row) {
   };
 }
 
+// A panel is completed when nothing waits for review and every device has its report fields
+// (deviceTypes.js: reportRequired); one incomplete device keeps it in progress.
 function toPanel(row) {
   let status = 'in_progress';
   if (row.isEmpty && row.pendingCount === 0) status = 'completed';
   else if (row.deviceCount === 0 && row.imageCount === 0) status = 'not_started';
-  else if (row.pendingCount === 0 && row.deviceCount > 0) status = 'completed';
+  else if (row.pendingCount === 0 && row.deviceCount > 0 && row.incompleteDeviceCount === 0) status = 'completed';
   return {
     id: row.id,
     panelNo: row.panelNo,

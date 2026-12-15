@@ -28,3 +28,13 @@ const UNIQUE_VIOLATION = new Set([2601, 2627]);
 export function isUniqueViolation(err) {
   return UNIQUE_VIOLATION.has(err.number ?? err.driverError?.number);
 }
+
+// ?limit= of a list endpoint: absent → fallback, otherwise an integer between 1 and max.
+export function parseLimit(value, { fallback, max }) {
+  if (value === undefined) return fallback;
+  const limit = Number(value);
+  if (!Number.isInteger(limit) || limit < 1 || limit > max) {
+    throw new HttpError(400, 'INVALID_LIMIT', `limit must be an integer between 1 and ${max}.`);
+  }
+  return limit;
+}

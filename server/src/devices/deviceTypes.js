@@ -13,7 +13,8 @@
 // doğrulananlar işaretlidir (scripts/ocr-measurement.md); sarı etiket ölçüldü ve bilinçli olarak dışarıda.
 // reportRequired: PL raporunda dolu olması beklenen alan. Boşsa cihaz "eksik" sayılır; kaydı engellemez
 // (onayda tek zorunlu alan mergeKey'dir), yalnızca listede rozet, filtre ve rapordaki uyarı içindir.
-// Sarı etiketten türetilen tag/designation ayrıca aranmaz. Tanımında hiç işaret olmayan türün eksikliği bilinmez.
+// PL sarı etiketin kendisini değil, ondan türeyen tag ve designation'ı basar: zorunlu olan onlardır, nereden
+// geldikleri (etiketten ya da elle) fark etmez. Tanımında hiç işaret olmayan türün eksikliği bilinmez.
 export const DEVICE_COLUMNS = ['tag', 'designation', 'yellowLabel'];
 
 // ID No: "OE/" + 12 rakam (PL ve kesici etiketlerinde hep bu biçimde).
@@ -89,7 +90,6 @@ export const DEVICE_TYPES = {
         pattern: '^-[A-Z]{1,3}\\d{1,3} -[A-Z]{2,4}\\d{2,3}[A-Z]?$',
         format: 'the two lines of the sticker, each starting with "-", separated by one space, e.g. -QA1 -LBB01',
         hint: '-TAG -TANIM (ör. -QA1 -LBB01)',
-        reportRequired: true,
         location: 'The small yellow sticker on the front, usually two lines such as "-QA1" and "-LBB01".',
       },
       {
@@ -98,6 +98,7 @@ export const DEVICE_TYPES = {
         derivedFrom: 'yellowLabel',
         pattern: '^[A-Z]{1,3}\\d{1,3}$',
         hint: 'harf + rakam (ör. QA1)',
+        reportRequired: true,
       },
       {
         key: 'designation',
@@ -105,6 +106,7 @@ export const DEVICE_TYPES = {
         derivedFrom: 'yellowLabel',
         pattern: '^[A-Z]{2,4}\\d{2,3}[A-Z]?$',
         hint: 'harf + rakam (ör. LBB01, FCB03A)',
+        reportRequired: true,
       },
       {
         key: 'idNo',

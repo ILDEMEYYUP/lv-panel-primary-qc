@@ -30,6 +30,7 @@ export function createApp() {
         'GET  /api/orders/:orderNo/panels/:panelNo/images',
         'GET  /api/orders/:orderNo/panels/:panelNo/devices',
         'GET  /api/orders/:orderNo/report?format=json|pdf',
+        'GET  /api/devices?q=&type=&orderNo=&panelNo=&limit=',
         'POST /api/devices/commit',
         'GET  /api/devices/:id',
       ],

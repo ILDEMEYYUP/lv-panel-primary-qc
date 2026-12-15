@@ -52,6 +52,14 @@ describe('report model', () => {
     assert.equal(model.summary.pendingImageCount, 0);
   });
 
+  it('finds no blank report field in a PL whose yellow labels were never photographed', async () => {
+    // The PL prints tag and designation; the yellow label they come from is not a report field itself.
+    const model = await buildReportModel(demoOrder.orderNo);
+    assert.ok(model.panels.flatMap((p) => p.devices.circuit_breaker).every((b) => b.yellowLabel === null));
+    assert.equal(model.summary.incompleteDeviceCount, 0);
+    assert.deepEqual(model.missingFields, []);
+  });
+
   it('lists every panel in PL order with its devices grouped by type, in PL row order', async () => {
     const model = await buildReportModel(demoOrder.orderNo);
     assert.deepEqual(
@@ -118,6 +126,10 @@ describe('report model', () => {
       const panel = byPanel(model, '5');
       assert.equal(panel.devices.circuit_breaker.length, 1);
       assert.equal(panel.devices.circuit_breaker[0].productCode, undefined);
+      assert.deepEqual(
+        [panel.devices.circuit_breaker[0].complete, panel.devices.circuit_breaker[0].missingFields],
+        [false, ['productCode']],
+      );
       const missing = panel.missingFields.find((m) => m.deviceId === id);
       assert.ok(missing.fields.includes('productCode'));
       assert.equal(missing.designation, 'FCB02');
@@ -164,6 +176,16 @@ describe('report layout', () => {
       [['BC01', '1'], ['BC02', '2'], ['BC03', '3'], ['', '']],
     );
     assert.equal(block.rows[0].relay, 'XG112:0422500195');
+  });
+
+  it('fills the ID No cell green for 3WA breakers only, as the reference PL does', () => {
+    const greenRows = (productCode) =>
+      panelBlock(panel('1', { circuit_breaker: [{ ...breaker, productCode }] }))
+        .rows.map((r, i) => (r.idNo ? i : null))
+        .filter((i) => i !== null);
+    assert.deepEqual(greenRows('3WA1350-5FE61-1AA4'), [4]);
+    assert.deepEqual(greenRows('3VA2225-6HN32-0AA0'), []);
+    assert.deepEqual(greenRows(undefined), []);
   });
 
   it('prints a panel name as it is and an empty panel as one notice', () => {
@@ -227,10 +249,17 @@ describe('GET /api/orders/:orderNo/report', () => {
   });
 
   it('still produces the PDF when devices have blank report fields', async () => {
-    const model = await buildReportModel(demoOrder.orderNo);
-    assert.ok(model.summary.incompleteDeviceCount > 0);
-    const res = await fetch(`${baseUrl}/orders/${demoOrder.orderNo}/report?format=pdf`);
-    assert.equal(res.status, 200);
+    await dataSource.query(
+      `UPDATE d SET designation = NULL FROM devices d JOIN panels p ON p.id = d.panelId
+       WHERE p.panelNo = '1' AND d.deviceType = 'circuit_breaker'`,
+    );
+    try {
+      const res = await fetch(`${baseUrl}/orders/${demoOrder.orderNo}/report?format=pdf`);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('x-report-incomplete-devices'), '1');
+    } finally {
+      await dataSource.transaction((manager) => seedOrder(manager, demoOrder));
+    }
   });
 
   it('answers 404 for an unknown order and 400 for an unknown format', async () => {

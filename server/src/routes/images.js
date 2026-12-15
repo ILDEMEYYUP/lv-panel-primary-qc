@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { IMAGE_STATUS } from '../db/entities/Image.js';
 import { emptyFields, isDeviceType, listDeviceTypes } from '../devices/deviceTypes.js';
-import { HttpError, isOrderNo, isUuid } from '../errors.js';
+import { HttpError, isOrderNo, isUuid, parseLimit } from '../errors.js';
 import { extractImage } from '../extraction/extract.js';
 import { singleImage } from '../middleware/upload.js';
 import * as imageRepository from '../repositories/imageRepository.js';
@@ -126,7 +126,7 @@ function extractionSummary({ status, error }) {
 
 // /images/:id'den önce tanımlanmalı, yoksa "pending" görsel id'si sanılır.
 router.get('/images/pending', async (req, res) => {
-  const limit = parseLimit(req.query.limit);
+  const limit = parseLimit(req.query.limit, { fallback: 100, max: 500 });
   const images = await imageRepository.listPending({ limit });
   res.json(images.map((image) => ({ ...image, file: { url: imageFileUrl(image.id) } })));
 });
@@ -140,27 +140,27 @@ router.get('/images/:id', async (req, res) => {
   res.json(toImageResponse(record));
 });
 
+// A record whose file is gone from disk (deleted or a restored database without its uploads) answers 404,
+// not 500. The content type is set only on the file itself, so the error stays JSON.
 router.get('/images/:id/file', async (req, res) => {
   const record = await findOrThrow(req.params.id);
-  res.type(record.file.mimeType).sendFile(imageFilePath(record.file.name));
+  try {
+    await sendFile(res, imageFilePath(record.file.name), { headers: { 'Content-Type': record.file.mimeType } });
+  } catch (err) {
+    if (err.code !== 'ENOENT' || res.headersSent) throw err;
+    console.warn(`[images] file of image ${record.id} is missing: ${record.file.name}`);
+    throw new HttpError(404, 'IMAGE_FILE_NOT_FOUND', 'The image file is missing.', { imageId: record.id });
+  }
 });
+
+function sendFile(res, filePath, options) {
+  return new Promise((resolve, reject) => res.sendFile(filePath, options, (err) => (err ? reject(err) : resolve())));
+}
 
 async function findOrThrow(id) {
   const record = isUuid(id) ? await imageRepository.findById(id) : null;
-  if (!record) throw new HttpError(404, 'NOT_FOUND', 'Image does not found.');
+  if (!record) throw new HttpError(404, 'IMAGE_NOT_FOUND', 'Image not found.');
   return record;
-}
-
-const DEFAULT_LIMIT = 100;
-const MAX_LIMIT = 500;
-
-function parseLimit(value) {
-  if (value === undefined) return DEFAULT_LIMIT;
-  const limit = Number(value);
-  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
-    throw new HttpError(400, 'INVALID_LIMIT', `limit must be an integer between 1 and ${MAX_LIMIT}.`);
-  }
-  return limit;
 }
 
 function imageFileUrl(id) {

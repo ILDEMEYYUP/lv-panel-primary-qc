@@ -253,8 +253,26 @@ describe('Database record', () => {
   });
 
   it('returns 404 for an unknown or invalid id', async () => {
-    await expectError(await fetch(`${baseUrl}/images/00000000-0000-0000-0000-000000000000`), 404, 'NOT_FOUND');
-    await expectError(await fetch(`${baseUrl}/images/abc`), 404, 'NOT_FOUND');
+    for (const id of ['00000000-0000-0000-0000-000000000000', 'abc']) {
+      await expectError(await fetch(`${baseUrl}/images/${id}`), 404, 'IMAGE_NOT_FOUND');
+      await expectError(await fetch(`${baseUrl}/images/${id}/file`), 404, 'IMAGE_NOT_FOUND');
+    }
+  });
+
+  it('serves the stored file, and answers 404 in JSON when the file is gone from disk', async () => {
+    const created = await (await upload({ bytes: await makeImage.goodJpeg() })).json();
+    const served = await fetch(`${baseUrl}/images/${created.id}/file`);
+    assert.equal(served.status, 200);
+    assert.equal(served.headers.get('content-type'), 'image/webp');
+
+    await fs.rm(path.join(uploadDir, `${created.id}.webp`));
+    const res = await fetch(`${baseUrl}/images/${created.id}/file`);
+    assert.equal(res.status, 404);
+    assert.match(res.headers.get('content-type'), /^application\/json/);
+    assert.deepEqual(await res.json(), {
+      error: { code: 'IMAGE_FILE_NOT_FOUND', message: 'The image file is missing.' },
+      imageId: created.id,
+    });
   });
 });
 

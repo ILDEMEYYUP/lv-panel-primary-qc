@@ -10,7 +10,8 @@ export const REPORT_DEVICE_TYPES = Object.keys(DEVICE_TYPES).filter((type) => DE
 //   header   — the PL header: order no, customer, cubicle type, controlled by
 //   summary  — panel / device / pending image / incomplete device counts
 //   panels[] — in PL order; devices grouped by type, each list in the order the devices were added.
-//              A device is { id, mergeKey, tag, designation, yellowLabel, ...its field values }.
+//              A device is { id, mergeKey, tag, designation, yellowLabel, ...its field values, missingFields,
+//              complete } (complete: null for a type with no report fields marked).
 //              isEmpty: the panel is marked as having nothing for the PL ("PRİMER LİSTEYE YAZILACAK CİHAZ YOKTUR.").
 //              missingFields: its devices whose report fields are blank (deviceTypes.js: reportRequired).
 //   missingFields — the same across the order, with the panel number. A report is never blocked by them.
@@ -53,11 +54,21 @@ export async function buildReportModel(orderNo) {
   };
 }
 
-function toReportDevice({ id, deviceType, mergeKey, tag, designation, yellowLabel, fields }) {
+function toReportDevice({ id, deviceType, mergeKey, tag, designation, yellowLabel, fields, missingFields, complete }) {
   const values = Object.fromEntries(fields.map((f) => [f.key, f.value]));
   // The merge key is the device's identity; older records may not repeat it as a field.
   const keyField = DEVICE_TYPES[deviceType].mergeKey;
-  return { id, mergeKey, tag, designation, yellowLabel, ...values, [keyField]: values[keyField] ?? mergeKey };
+  return {
+    id,
+    mergeKey,
+    tag,
+    designation,
+    yellowLabel,
+    ...values,
+    [keyField]: values[keyField] ?? mergeKey,
+    missingFields,
+    complete,
+  };
 }
 
 function toMissing({ id, deviceType, mergeKey, designation, missingFields }) {

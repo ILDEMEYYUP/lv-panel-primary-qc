@@ -102,7 +102,7 @@ describe('POST /api/devices/commit — merging photos of one device (§3.2)', ()
     assert.equal(first.status, 200);
     assert.equal(first.body.created, true);
     assert.equal(first.body.device.complete, false);
-    assert.deepEqual(first.body.device.missingFields, ['yellowLabel', 'ratedCurrent', 'productCode']);
+    assert.deepEqual(first.body.device.missingFields, ['tag', 'designation', 'ratedCurrent', 'productCode']);
     const incompleteInPanel = async () => {
       const panels = await (await fetch(`${baseUrl}/orders/7024000001/panels`)).json();
       const devices = await (await fetch(`${baseUrl}/orders/7024000001/panels/11/devices`)).json();
@@ -112,11 +112,18 @@ describe('POST /api/devices/commit — merging photos of one device (§3.2)', ()
     assert.equal(countBefore, listedBefore);
     assert.ok(countBefore >= 1);
 
-    // Tag/designation come from the yellow label and options are optional: neither is asked for.
+    // The PL prints tag and designation, not the yellow label they are read from; options are optional.
     const second = await commit({
       imageId: (await upload()).id,
       deviceType: 'circuit_breaker',
-      fields: { idNo: ONLY_ID, yellowLabel: '-QA2 -LBB02', ratedCurrent: '1000A', productCode: '3WA1110-3AE02-0AA0' },
+      fields: {
+        idNo: ONLY_ID,
+        yellowLabel: '-QA2 -LBB02',
+        tag: 'QA2',
+        designation: 'LBB02',
+        ratedCurrent: '1000A',
+        productCode: '3WA1110-3AE02-0AA0',
+      },
     });
     assert.equal(second.body.created, false);
     assert.equal(second.body.device.complete, true);
@@ -400,6 +407,23 @@ describe('POST /api/devices/commit with deviceId — adding a photo to an existi
     assert.deepEqual([image.status, image.deviceId], ['reviewed', device.id]);
   });
 
+  it('counts a device with tag and designation typed by hand as complete, without a yellow label', async () => {
+    const { status, body } = await commit({
+      imageId: (await upload()).id,
+      deviceType: 'circuit_breaker',
+      fields: {
+        idNo: 'OE/260000000704',
+        tag: 'QA1',
+        designation: 'LBB09',
+        ratedCurrent: '1000A',
+        productCode: '3WA1110-3AE02-0AA0',
+      },
+    });
+    assert.equal(status, 200);
+    assert.equal(body.device.yellowLabel, null);
+    assert.deepEqual([body.device.complete, body.device.missingFields], [true, []]);
+  });
+
   it('completes a device with a photo that shows only the yellow label, and takes it off the queue', async () => {
     const ID_C = 'OE/260000000703';
     const { body: created } = await commit({
@@ -407,7 +431,7 @@ describe('POST /api/devices/commit with deviceId — adding a photo to an existi
       deviceType: 'circuit_breaker',
       fields: { idNo: ID_C, ratedCurrent: '1000A', productCode: '3WA1110-3AE02-0AA0' },
     });
-    assert.deepEqual(created.device.missingFields, ['yellowLabel']);
+    assert.deepEqual(created.device.missingFields, ['tag', 'designation']);
 
     // The model read a partial ID No on the front: with a chosen device it is replaced, not rejected.
     const front = await upload();
@@ -477,3 +501,4 @@ describe('POST /api/devices/commit with deviceId — adding a photo to an existi
     assert.deepEqual([bad.status, bad.body.error.code], [400, 'INVALID_DEVICE_ID']);
   });
 });
+

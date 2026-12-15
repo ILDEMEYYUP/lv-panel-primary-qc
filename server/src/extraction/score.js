@@ -14,6 +14,9 @@ export const SIGNALS = Object.freeze({
 // okuyamadıysa ve OCR tek bir aday bulduysa değer öneri olarak bu skorla doldurulur.
 export const OCR_DISAGREES_CAP = 45;
 export const OCR_ONLY_SCORE = 40;
+// The UI shows ≥80 as success. A field that carries a caution note stays below it, so a green score never
+// sits above a warning.
+export const NOTED_CAP = 79;
 const CONFIDENT_ABOVE = 0.8;
 
 // Bir alan için OCR'nin söylediği: agrees (görsel modelle aynı), disagrees (desene uyan farklı değer),
@@ -36,7 +39,8 @@ export function compareWithOcr({ definition, deviceType, value, ocrText }) {
 }
 
 // Okunan değerin 0–100 skoru ve operatöre gösterilecek tek satırlık not (en önemli sebep).
-// known: bu alan için kayıtlı değerler (Set) ya da katalog yoksa undefined.
+// known: bu alan için kayıtlı değerler (Set) ya da katalog yoksa undefined. Katalog yalnızca olumlu sinyaldir:
+// kayıtlı değerle eşleşme puan katar, eşleşmemek uyarı değildir (yeni bir cihazın ID No'su zaten kayıtlı olamaz).
 // ocr: compareWithOcr sonucu (verilmezse OCR yok sayılır).
 export function scoreField({ definition, value, confidence, known, lowQuality, ocr = { verdict: 'none' } }) {
   if (value == null) return { score: 0, note: 'Fotoğrafta okunamadı — değeri elle gir' };
@@ -62,8 +66,7 @@ export function scoreField({ definition, value, confidence, known, lowQuality, o
   else if (ocrDisagrees) note = `OCR farklı okudu: ${value} / ${ocr.ocrValue}`;
   else if (!confident && !ocrAgrees) note = 'Model emin değil — değeri fotoğrafla karşılaştır';
   else if (lowQuality && !ocrAgrees) note = 'Fotoğraf kalitesi sınırda — değeri fotoğrafla karşılaştır';
-  else if (known && !inCatalogue) note = 'Kayıtlı değerlerle eşleşmiyor — değeri doğrula';
-  return { score, note };
+  return { score: note ? Math.min(score, NOTED_CAP) : score, note };
 }
 
 // Görsel model okuyamadı, OCR desene uyan tek bir değer buldu: öneri olarak doldurulur, operatör doğrular.

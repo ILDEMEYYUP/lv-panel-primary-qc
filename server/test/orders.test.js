@@ -140,6 +140,24 @@ describe('GET /api/orders/:orderNo/panels', () => {
     assert.deepEqual(body.slice(-2).map((p) => p.panelNo), ['15.MA001', '15.PA001']);
   });
 
+  it('keeps a panel and its order in progress while a device misses a report field', async () => {
+    const blank = (value) =>
+      dataSource.query(
+        `UPDATE d SET designation = @0 FROM devices d JOIN panels p ON p.id = d.panelId JOIN orders o ON o.id = p.orderId
+         WHERE o.orderNo = '7024000001' AND p.panelNo = '2' AND d.deviceType = 'circuit_breaker'`,
+        [value],
+      );
+    const panel2 = async () => (await get('/orders/7024000001/panels')).body.find((p) => p.panelNo === '2');
+    await blank(null);
+    try {
+      assert.deepEqual([(await panel2()).incompleteDeviceCount, (await panel2()).status], [1, 'in_progress']);
+      assert.equal((await get('/orders/7024000001')).body.status, 'in_progress');
+    } finally {
+      await blank('MCB02');
+    }
+    assert.equal((await panel2()).status, 'completed');
+  });
+
   it('reads the panel list in one query after the order check', async () => {
     assert.equal(await countQueries(() => get('/orders/7024000001/panels')), 2);
   });

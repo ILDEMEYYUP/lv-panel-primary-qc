@@ -1,5 +1,7 @@
+import { In } from 'typeorm';
 import { dataSource } from '../db/dataSource.js';
 import { Device } from '../db/entities/Device.js';
+import { escapeLike } from '../db/sql.js';
 import { DEVICE_COLUMNS, DEVICE_TYPES } from '../devices/deviceTypes.js';
 
 // Panonun cihazları rapordaki sırayla (eklenme sırası); alanlar aynı sorgudaki join ile gelir.
@@ -20,6 +22,44 @@ export async function listByOrder(orderNo) {
     order: { id: 'ASC', fields: { id: 'ASC' } },
   });
   return devices.map(toRecord);
+}
+
+// Device search (§4.5): q is matched anywhere in the serial number / ID No (the merge key) and the designation
+// (BC01, MCB01); type, orderNo and panelNo narrow it down exactly. Newest orders first, then PL order.
+// One query finds the ids (limit + 1, to tell whether there are more), a second reads those devices with
+// their fields, panel and order. Returns { items, hasMore }.
+export async function search({ q, type, orderNo, panelNo, limit }) {
+  const params = [];
+  const param = (value) => `@${params.push(value) - 1}`;
+  const where = [];
+  if (q) {
+    const term = param(`%${escapeLike(q)}%`);
+    where.push(`(d.mergeKey LIKE ${term} ESCAPE '\\' OR d.designation LIKE ${term} ESCAPE '\\')`);
+  }
+  if (type) where.push(`d.deviceType = ${param(type)}`);
+  if (orderNo) where.push(`o.orderNo = ${param(orderNo)}`);
+  if (panelNo) where.push(`p.panelNo = ${param(panelNo)}`);
+
+  const rows = await dataSource.query(
+    `SELECT TOP (${param(limit + 1)}) d.id
+     FROM devices d JOIN panels p ON p.id = d.panelId JOIN orders o ON o.id = p.orderId
+     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+     ORDER BY o.createdAt DESC, o.orderNo, CASE WHEN p.position IS NULL THEN 1 ELSE 0 END, p.position, p.id, d.id`,
+    params,
+  );
+  const ids = rows.slice(0, limit).map((r) => r.id);
+  if (ids.length === 0) return { items: [], hasMore: false };
+
+  const devices = await dataSource.getRepository(Device).find({
+    where: { id: In(ids) },
+    relations: { fields: true, panel: { order: true } },
+  });
+  const byId = new Map(devices.map((d) => [d.id, d]));
+  const items = ids.map((id) => {
+    const device = byId.get(id);
+    return { ...toRecord(device), panelNo: device.panel.panelNo, orderNo: device.panel.order.orderNo };
+  });
+  return { items, hasMore: rows.length > limit };
 }
 
 export async function findById(id) {
