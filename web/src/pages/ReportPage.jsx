@@ -1,14 +1,14 @@
-import { IxButton, IxContent, IxContentHeader, IxTypography } from '@siemens/ix-react';
-import { iconPdfDocument, iconXlsDocument } from '@siemens/ix-icons/icons';
+import { IxContent, IxContentHeader, IxTypography } from '@siemens/ix-react';
 import { useNavigate, useParams } from 'react-router';
 import { PageBreadcrumb } from '../components/PageBreadcrumb.jsx';
+import { ReportButtons, ReportOutcome, useReportDownload } from '../components/ReportDownload.jsx';
 import { orderPath } from '../lib/routes.js';
 
-// The report screen only produces files: the primary list as Excel or PDF, from the same model.
-// The buttons stay disabled until the report service exists.
+// The report screen only produces files: the primary list as PDF (Excel follows), from the same model.
 export function ReportPage() {
   const { orderNo } = useParams();
   const navigate = useNavigate();
+  const report = useReportDownload();
 
   return (
     <IxContent>
@@ -27,16 +27,10 @@ export function ReportPage() {
           headerSubtitle="Primer liste raporu"
         />
       </div>
-      <div className="report-actions">
-        <IxButton icon={iconXlsDocument} disabled>
-          Excel indir
-        </IxButton>
-        <IxButton icon={iconPdfDocument} variant="secondary" disabled>
-          PDF indir
-        </IxButton>
-      </div>
+      <ReportButtons orderNo={orderNo} report={report} />
+      <ReportOutcome outcome={report.outcome} onClose={report.clearOutcome} />
       <IxTypography format="body-sm" textColor="secondary">
-        Rapor üretimi henüz eklenmedi; butonlar o zaman açılacak.
+        Excel çıktısı sonraki adımda eklenecek.
       </IxTypography>
     </IxContent>
   );

@@ -16,8 +16,9 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { createPanel, getOrder, listPanels } from '../api/orders.js';
 import { PageBreadcrumb } from '../components/PageBreadcrumb.jsx';
 import { ProgressPill } from '../components/ProgressPill.jsx';
+import { ReportOutcome, useReportDownload } from '../components/ReportDownload.jsx';
 import { errorText, fieldErrorText } from '../lib/labels.js';
-import { panelPath, reportPath } from '../lib/routes.js';
+import { panelPath } from '../lib/routes.js';
 
 // The panels of one order; choosing a panel opens its workspace.
 export function OrderPage() {
@@ -27,6 +28,8 @@ export function OrderPage() {
   const [panels, setPanels] = useState(null);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState(null);
+  // "Rapor (PDF)" produces this order's report directly.
+  const report = useReportDownload();
 
   useEffect(() => {
     let cancelled = false;
@@ -62,13 +65,19 @@ export function OrderPage() {
           headerSubtitle={subtitle || undefined}
         >
           {order && (
-            <IxButton variant="secondary" icon={iconReportText} onClick={() => navigate(reportPath(orderNo))}>
-              Rapor
+            <IxButton
+              variant="secondary"
+              icon={iconReportText}
+              loading={report.busy}
+              onClick={() => report.downloadPdf(orderNo)}
+            >
+              Rapor (PDF)
             </IxButton>
           )}
         </IxContentHeader>
       </div>
 
+      <ReportOutcome outcome={report.outcome} onClose={report.clearOutcome} />
       {error && (
         <IxMessageBar type="danger" className="page-message" onClosedChange={() => setError(null)}>
           {error}

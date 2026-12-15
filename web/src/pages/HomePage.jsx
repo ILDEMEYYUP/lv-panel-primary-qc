@@ -1,25 +1,44 @@
-import { IxActionCard, IxButton, IxContent, IxContentHeader, IxTypography } from '@siemens/ix-react';
 import {
-  iconHourglass,
-  iconList,
-  iconPdfDocument,
-  iconReportText,
-  iconUpload,
-  iconXlsDocument,
-} from '@siemens/ix-icons/icons';
+  IxActionCard,
+  IxContent,
+  IxContentHeader,
+  IxSelect,
+  IxSelectItem,
+  IxTypography,
+} from '@siemens/ix-react';
+import { iconHourglass, iconList, iconReportText, iconUpload } from '@siemens/ix-icons/icons';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { getPendingCount } from '../api/images.js';
+import { listOrders } from '../api/orders.js';
+import { ReportButtons, ReportOutcome, useReportDownload } from '../components/ReportDownload.jsx';
+import { errorText } from '../lib/labels.js';
 import { panelPath } from '../lib/routes.js';
 import { loadLastPanel } from '../lib/storage.js';
 
 // The start page: the four things the application is for, one card each. Each card leads to the screen
-// that does it; "Rapor al" offers Excel and PDF, which stay disabled until the report service exists.
+// that does it; "Rapor al" opens an order choice and the report files right here.
 export function HomePage() {
   const navigate = useNavigate();
   const lastPanel = loadLastPanel();
   const [pendingCount, setPendingCount] = useState(null);
   const [reportOpen, setReportOpen] = useState(false);
+  // Orders to choose from for the report; read when the report card is first opened.
+  const [orders, setOrders] = useState(null);
+  const [ordersError, setOrdersError] = useState(null);
+  const [reportOrderNo, setReportOrderNo] = useState(lastPanel?.orderNo ?? '');
+  const report = useReportDownload();
+
+  useEffect(() => {
+    if (!reportOpen || orders) return;
+    listOrders()
+      .then((list) => {
+        setOrders(list);
+        // The last worked order is preselected only while it still exists.
+        setReportOrderNo((current) => (list.some((o) => o.orderNo === current) ? current : ''));
+      })
+      .catch((err) => setOrdersError(`Siparişler alınamadı: ${errorText(err)}`));
+  }, [reportOpen, orders]);
 
   // A failed count only leaves the card without its number.
   useEffect(() => {
@@ -72,7 +91,7 @@ export function HomePage() {
         <IxActionCard
           icon={iconReportText}
           heading="Rapor al"
-          subheading="Primer listeyi Excel veya PDF olarak indir."
+          subheading="Bir sipariş seç, primer listesini PDF olarak indir."
           selected={reportOpen}
           aria-expanded={reportOpen}
           {...cardProps(() => setReportOpen((current) => !current))}
@@ -81,17 +100,31 @@ export function HomePage() {
 
       {reportOpen && (
         <section className="home-report">
-          <IxTypography format="h5">Rapor biçimi</IxTypography>
-          <div className="report-actions">
-            <IxButton icon={iconXlsDocument} disabled>
-              Excel
-            </IxButton>
-            <IxButton icon={iconPdfDocument} variant="secondary" disabled>
-              PDF
-            </IxButton>
-          </div>
+          <IxTypography format="h5">Rapor al</IxTypography>
+          <ReportOutcome outcome={ordersError && { type: 'danger', text: ordersError }} onClose={() => setOrdersError(null)} />
+          <IxSelect
+            className="report-order-select"
+            label="Sipariş"
+            placeholder={orders ? 'Sipariş no veya müşteri yaz' : 'Siparişler yükleniyor…'}
+            value={reportOrderNo}
+            disabled={!orders}
+            onValueChange={(e) => {
+              setReportOrderNo(e.detail ?? '');
+              report.clearOutcome();
+            }}
+          >
+            {(orders ?? []).map((order) => (
+              <IxSelectItem
+                key={order.orderNo}
+                value={order.orderNo}
+                label={[order.orderNo, order.customer].filter(Boolean).join(' · ')}
+              />
+            ))}
+          </IxSelect>
+          <ReportButtons orderNo={reportOrderNo} report={report} />
+          <ReportOutcome outcome={report.outcome} onClose={report.clearOutcome} />
           <IxTypography format="body-sm" textColor="secondary">
-            Rapor üretimi henüz eklenmedi; seçenekler o zaman açılacak.
+            Excel çıktısı sonraki adımda eklenecek.
           </IxTypography>
         </section>
       )}

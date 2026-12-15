@@ -11,7 +11,3 @@ export function panelPath({ orderNo, panelNo, imageId, from }) {
   if (from) query.set('from', from);
   return query.size ? `${path}?${query}` : path;
 }
-
-export function reportPath(orderNo) {
-  return `${orderPath(orderNo)}/report`;
-}

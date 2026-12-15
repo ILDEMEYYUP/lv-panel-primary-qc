@@ -11,21 +11,32 @@ export class ApiError extends Error {
 }
 
 export async function request(path, options = {}) {
-  let res;
+  const res = await send(path, options);
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw toApiError(res, body);
+  return body;
+}
+
+// A file answer (e.g. a report): the body as a Blob, with the response headers. Errors are still JSON.
+export async function requestFile(path, options = {}) {
+  const res = await send(path, options);
+  if (!res.ok) throw toApiError(res, await res.json().catch(() => null));
+  return { blob: await res.blob(), headers: res.headers };
+}
+
+async function send(path, options) {
   try {
-    res = await fetch(path, options);
+    return await fetch(path, options);
   } catch (err) {
     // A request cancelled by the caller (e.g. a newer search) is not a network failure.
     if (err.name === 'AbortError') throw err;
     throw new ApiError(0, 'NETWORK_ERROR', 'Sunucuya ulaşılamadı.');
   }
+}
 
-  const body = await res.json().catch(() => null);
-  if (!res.ok) {
-    const { code = 'HTTP_ERROR', message = res.statusText } = body?.error ?? {};
-    throw new ApiError(res.status, code, message, body);
-  }
-  return body;
+function toApiError(res, body) {
+  const { code = 'HTTP_ERROR', message = res.statusText } = body?.error ?? {};
+  return new ApiError(res.status, code, message, body);
 }
 
 export function isAbort(err) {

@@ -43,6 +43,10 @@ ix-card {
   max-width: 72rem;
 }
 
+.report-order-select {
+  max-width: 28rem;
+}
+
 /* Report: the two file buttons are the whole screen. */
 .report-actions {
   display: flex;
