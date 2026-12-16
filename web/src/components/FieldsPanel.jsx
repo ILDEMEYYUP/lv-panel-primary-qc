@@ -77,7 +77,9 @@ export function FieldsPanel({
 
       <IxTypography format="body-sm" textColor={reviewed ? 'success' : 'secondary'}>
         {reviewed
-          ? 'Bu fotoğraf onaylandı; değerler cihaz kaydına yazıldı.'
+          ? deviceType.mergeKey
+            ? 'Bu fotoğraf onaylandı; değerler cihaz kaydına yazıldı.'
+            : 'Bu pano etiketi onaylandı.'
           : !image
             ? 'Fotoğraf seçilmedi — değerler bir fotoğrafa bağlı kaydedilir; önce fotoğraf yükle veya seç.'
             : !scored
@@ -159,6 +161,17 @@ export function FieldsPanel({
           .join(' · ')}
       </IxTypography>
 
+      {!deviceType.mergeKey && (
+        // Not a device (the panel label): approved by itself, it records no device and leaves the queue.
+        <div className="actions">
+          <IxButton className="actions-primary" disabled={!canSubmit || locked} loading={submitting} onClick={submit}>
+            Onayla
+          </IxButton>
+          <IxButton variant="secondary" disabled={!image || reviewed || submitting} onClick={onSkip}>
+            Atla
+          </IxButton>
+        </div>
+      )}
       {deviceType.mergeKey && (
         <div className="actions">
           <IxButton className="actions-primary" disabled={!canSubmit || locked} loading={submitting} onClick={submit}>

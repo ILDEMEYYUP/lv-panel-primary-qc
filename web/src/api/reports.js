@@ -7,11 +7,12 @@ export function getReportModel(orderNo) {
   return request(reportPath(orderNo));
 }
 
-// Downloads the order's primary list as a PDF. Blank report fields never block it; the counts the server
-// sends with the file are returned so the screen can say what is still missing.
-export async function downloadReportPdf(orderNo) {
-  const { blob, headers } = await requestFile(`${reportPath(orderNo)}?format=pdf`);
-  saveFile(blob, `${orderNo}_PL.pdf`);
+// Downloads the order's primary list as a file: format 'pdf' or 'xlsx', both from the same report model.
+// Blank report fields never block it; the counts the server sends with the file are returned so the screen
+// can say what is still missing.
+export async function downloadReport(orderNo, format) {
+  const { blob, headers } = await requestFile(`${reportPath(orderNo)}?format=${format}`);
+  saveFile(blob, `${orderNo}_PL.${format}`);
   return {
     incompleteDevices: Number(headers.get('x-report-incomplete-devices')) || 0,
     pendingImages: Number(headers.get('x-report-pending-images')) || 0,

@@ -10,6 +10,8 @@ const { seedOrder } = await import('../src/db/seeds/seedOrder.js');
 const { buildReportModel } = await import('../src/report/reportModel.js');
 const { BLOCK_ROWS, ROWS_PER_PAGE, paginate, panelBlock } = await import('../src/report/layout.js');
 const { createApp } = await import('../src/app.js');
+const { buildReportWorkbook } = await import('../src/report/xlsx.js');
+const { default: ExcelJS } = await import('exceljs');
 
 let server;
 let baseUrl;
@@ -269,8 +271,109 @@ describe('GET /api/orders/:orderNo/report', () => {
       error: { code: 'ORDER_NOT_FOUND', message: 'Order 7024999999 is not registered.' },
       orderNo: '7024999999',
     });
-    const xlsx = await fetch(`${baseUrl}/orders/${demoOrder.orderNo}/report?format=xlsx`);
-    assert.equal(xlsx.status, 400);
-    assert.equal((await xlsx.json()).error.code, 'INVALID_REPORT_FORMAT');
+    const docx = await fetch(`${baseUrl}/orders/${demoOrder.orderNo}/report?format=docx`);
+    assert.equal(docx.status, 400);
+    assert.equal((await docx.json()).error.code, 'INVALID_REPORT_FORMAT');
+  });
+});
+
+describe('Excel primary list', () => {
+  const HEADER_ROWS = 7;
+  const panelsOf = async () => (await buildReportModel(demoOrder.orderNo)).panels;
+
+  it('prints on US Letter portrait, one page wide, three pages with the header rows on each', async () => {
+    const sheet = buildReportWorkbook(await buildReportModel(demoOrder.orderNo)).worksheets[0];
+    const setup = sheet.pageSetup;
+    assert.deepEqual(
+      [setup.paperSize, setup.orientation, setup.fitToPage, setup.fitToWidth, setup.fitToHeight, setup.printTitlesRow],
+      [1, 'portrait', true, 1, 0, '1:7'],
+    );
+    // 7 blocks of 8 rows a page; a break after the first two pages.
+    assert.deepEqual(
+      sheet.rowBreaks.map((b) => b.id),
+      [HEADER_ROWS + 56, HEADER_ROWS + 112],
+    );
+    assert.equal(setup.printArea, `A1:H${HEADER_ROWS + 3 * 56}`);
+  });
+
+  it('carries the PL header and column headings', async () => {
+    const sheet = buildReportWorkbook(await buildReportModel(demoOrder.orderNo)).worksheets[0];
+    assert.deepEqual(
+      [2, 3, 4, 5].map((r) => [sheet.getCell(r, 1).value, sheet.getCell(r, 4).value]),
+      [
+        ['Sip No / Order No:', '7024000001'],
+        ['Müşteri / Customer :', 'DEMO-MSB01'],
+        ['Pano Tipi / Cubicle Type:', 'S8 SIVACON'],
+        ['Kontrol Eden / Controlled by:', ''],
+      ],
+    );
+    assert.deepEqual(
+      [1, 2, 4, 5, 7, 8].map((c) => sheet.getCell(HEADER_ROWS, c).value),
+      ['Panel No', 'MLFB', 'Serial', 'CT\nL1-L2-L3', 'VT\nL1-L2-L3', 'Relay No/ Sayaç No'],
+    );
+  });
+
+  it('writes every cell of every block as the layout places it, the same grid the PDF draws', async () => {
+    const panels = await panelsOf();
+    const sheet = buildReportWorkbook(await buildReportModel(demoOrder.orderNo)).worksheets[0];
+    let row = HEADER_ROWS + 1;
+    for (const blocks of paginate(panels.map(panelBlock))) {
+      for (const block of blocks) {
+        assert.equal(sheet.getCell(row, 1).value, block.title.replace(/^PANEL /, 'PANEL\n'));
+        assert.equal(sheet.getCell(row + 7, 1).master.address, sheet.getCell(row, 1).address, 'title spans its block');
+        if (!block.empty) {
+          block.rows.forEach((cells, i) => {
+            const values = [3, 4, 5, 6, 7, 8].map((c) => sheet.getCell(row + i, c).value);
+            assert.deepEqual(values, [cells.mlfb, cells.ctTag, cells.ctSerial, cells.vtTag, cells.vtSerial, cells.relay]);
+            const green = sheet.getCell(row + i, 3).fill?.fgColor?.argb === 'FF92D050';
+            assert.equal(green, cells.idNo, `${block.title} row ${i}`);
+          });
+        }
+        row += block.rows.length;
+      }
+    }
+  });
+
+  it('fills the ID No green for 3WA breakers only and writes an empty panel as one notice', async () => {
+    const sheet = buildReportWorkbook(await buildReportModel(demoOrder.orderNo)).worksheets[0];
+    const greens = [];
+    sheet.eachRow((row) => {
+      const cell = row.getCell(3);
+      if (cell.fill?.fgColor?.argb === 'FF92D050') greens.push(cell.value);
+    });
+    const breakers = demoOrder.panels.flatMap((p) => p.devices.filter((d) => d.deviceType === 'circuit_breaker'));
+    assert.deepEqual(greens, breakers.filter((b) => b.fields.productCode.startsWith('3WA')).map((b) => b.mergeKey));
+    assert.ok(breakers.some((b) => b.fields.productCode.startsWith('3VA')));
+
+    // Panel 3 is the third block: one notice across the device columns, spanning the block.
+    const start = HEADER_ROWS + 1 + 2 * 8;
+    assert.equal(sheet.getCell(start, 3).value, 'PRİMER LİSTEYE YAZILACAK CİHAZ YOKTUR.');
+    assert.equal(sheet.getCell(start + 7, 8).master.address, sheet.getCell(start, 3).address);
+  });
+
+  it('draws block borders thick and the lines inside thin', async () => {
+    const sheet = buildReportWorkbook(await buildReportModel(demoOrder.orderNo)).worksheets[0];
+    const first = HEADER_ROWS + 1;
+    assert.equal(sheet.getCell(first, 3).border.top.style, 'medium');
+    assert.equal(sheet.getCell(first + 1, 3).border.top.style, 'thin');
+    assert.equal(sheet.getCell(first + 7, 3).border.bottom.style, 'medium');
+    assert.equal(sheet.getCell(first + 1, 1).border.left.style, 'medium');
+    assert.equal(sheet.getCell(first + 1, 8).border.right.style, 'medium');
+    assert.equal(sheet.getCell(first + 1, 4).border.left.style, 'thin');
+  });
+
+  it('answers format=xlsx with a workbook and the same warning headers as the PDF', async () => {
+    const res = await fetch(`${baseUrl}/orders/${demoOrder.orderNo}/report?format=xlsx`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    assert.equal(res.headers.get('content-disposition'), `attachment; filename="${demoOrder.orderNo}_PL.xlsx"`);
+    assert.equal(res.headers.get('x-report-incomplete-devices'), '0');
+    assert.equal(res.headers.get('x-report-pending-images'), '0');
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(Buffer.from(await res.arrayBuffer()));
+    const sheet = workbook.worksheets[0];
+    assert.equal(sheet.name, `PL ${demoOrder.orderNo}`);
+    assert.equal(sheet.getCell(2, 4).value, demoOrder.orderNo);
+    assert.equal(sheet.pageSetup.printTitlesRow, '1:7');
   });
 });

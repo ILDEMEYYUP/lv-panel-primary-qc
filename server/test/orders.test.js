@@ -97,7 +97,10 @@ describe('GET /api/orders', () => {
         cubicleType: 'S8 SIVACON',
         controlledBy: null,
         panelCount: 16,
+        // Every panel has its devices complete, or is marked empty (panel 3).
+        completedPanelCount: 16,
         deviceCount: 31,
+        incompleteDeviceCount: 0,
         imageCount: 0,
         pendingCount: 0,
         status: 'completed',
@@ -199,8 +202,9 @@ describe('panel images and devices', () => {
   });
 
   it('reads panel devices and images with their fields without a query per row', async () => {
-    // Pano araması + kayıtlar ve alanları tek join'li sorguda: satır sayısından bağımsız olarak 2.
-    assert.equal(await countQueries(() => get('/orders/7024000001/panels/4/devices')), 2);
+    // Pano araması + kayıtlar ve alanları tek join'li sorguda: satır sayısından bağımsız olarak 2. Devices add one
+    // query for their photos' readings (the score of each value), also whatever their number.
+    assert.equal(await countQueries(() => get('/orders/7024000001/panels/4/devices')), 3);
     assert.equal(await countQueries(() => get('/orders/7024000001/panels/4/images')), 2);
   });
 

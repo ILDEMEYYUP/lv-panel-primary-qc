@@ -33,6 +33,13 @@ export function moveHereLabel(panelNo) {
   return panel ? `Cihazı ${panel} taşı` : 'Cihazı bu panoya taşı';
 }
 
+// The button that moves a photo to the panel its label names: "Fotoğrafı Pano 10'a taşı", with the order
+// when the label names another one.
+export function movePhotoLabel({ orderNo, panelNo }, currentOrderNo) {
+  const place = orderNo === currentOrderNo ? `Pano ${panelNo}` : `Sipariş ${orderNo} · Pano ${panelNo}`;
+  return dative(place) ? `Fotoğrafı ${dative(place)} taşı` : `Fotoğrafı etiketteki panoya taşı (${place})`;
+}
+
 // A refusal (4xx) is the server's answer to these exact values: sending them again gets the same answer.
 // A network or server error (status 0 or 5xx) may pass on a retry, so it does not lock the approve button.
 export function locksResubmit(err) {

@@ -63,6 +63,23 @@ router.get('/orders/:orderNo/panels/:panelNo', async (req, res) => {
   res.json(await findPanelOrThrow(req.params));
 });
 
+// { isEmpty }: the panel has nothing for the primary list ("PRİMER LİSTEYE YAZILACAK CİHAZ YOKTUR."), or the mark
+// is taken back. A panel with a device cannot be marked (409); recording a device in a marked panel clears it.
+router.patch('/orders/:orderNo/panels/:panelNo', async (req, res) => {
+  const panel = await findPanelOrThrow(req.params);
+  const { isEmpty } = req.body ?? {};
+  if (typeof isEmpty !== 'boolean') {
+    throw new HttpError(400, 'INVALID_IS_EMPTY', 'isEmpty must be true or false.', { field: 'isEmpty' });
+  }
+  if (!(await orderRepository.setPanelEmpty(panel.id, isEmpty))) {
+    throw new HttpError(409, 'PANEL_HAS_DEVICES', `Panel ${panel.panelNo} has devices and cannot be marked empty.`, {
+      panelNo: panel.panelNo,
+      deviceCount: panel.deviceCount,
+    });
+  }
+  res.json(await findPanelOrThrow(req.params));
+});
+
 router.get('/orders/:orderNo/panels/:panelNo/images', async (req, res) => {
   const panel = await findPanelOrThrow(req.params);
   const images = await imageRepository.listByPanel(panel.id);

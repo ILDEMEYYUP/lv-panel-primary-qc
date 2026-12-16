@@ -1,10 +1,10 @@
-import { IxContent, IxContentHeader, IxTypography } from '@siemens/ix-react';
+import { IxContent, IxContentHeader } from '@siemens/ix-react';
 import { useNavigate, useParams } from 'react-router';
 import { PageBreadcrumb } from '../components/PageBreadcrumb.jsx';
 import { ReportButtons, ReportOutcome, useReportDownload } from '../components/ReportDownload.jsx';
 import { orderPath } from '../lib/routes.js';
 
-// The report screen only produces files: the primary list as PDF (Excel follows), from the same model.
+// The report screen only produces files: the primary list as PDF or Excel, from the same model.
 export function ReportPage() {
   const { orderNo } = useParams();
   const navigate = useNavigate();
@@ -29,9 +29,6 @@ export function ReportPage() {
       </div>
       <ReportButtons orderNo={orderNo} report={report} />
       <ReportOutcome outcome={report.outcome} onClose={report.clearOutcome} />
-      <IxTypography format="body-sm" textColor="secondary">
-        Excel çıktısı sonraki adımda eklenecek.
-      </IxTypography>
     </IxContent>
   );
 }

@@ -22,17 +22,112 @@ ix-card {
   box-sizing: border-box;
 }
 
-/* Start page: one card per task, as many per row as fit. */
+/* Start page: "Görsel yükle" large on the left (two shares of the width), the three other tasks beside it. */
 .home-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
   gap: 1rem;
-  max-width: 72rem;
 }
 
-.home-cards ix-action-card {
+.home-cards > * {
   width: 100%;
   height: 100%;
+  box-sizing: border-box;
+}
+
+.home-primary ix-card-content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  height: 100%;
+}
+
+/* The button sits at the bottom of the large card: the whole card opens the panel, the button says so. */
+.home-primary-action {
+  margin-top: auto;
+}
+
+/* Narrower screens: the large card on its own row, the others three across under it. */
+@media (max-width: 1100px) {
+  .home-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .home-primary {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Under the cards: open orders (wider) and the latest events side by side; one of them alone takes the row. */
+.home-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 1.5rem;
+  margin-top: 2rem;
+  align-items: start;
+}
+
+.home-lower.single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 1024px) {
+  .home-lower {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.home-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.home-more {
+  align-self: flex-start;
+}
+
+.ongoing-order-row {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1fr) minmax(8rem, 1fr) minmax(12rem, 1.6fr);
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+}
+
+.ongoing-order-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ongoing-order-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.ongoing-order-progress ix-progress-indicator {
+  flex: 1;
+}
+
+.ongoing-order-percent {
+  min-width: 3rem;
+  text-align: right;
+}
+
+.activity-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.activity-time {
+  flex: none;
+  min-width: 4.5rem;
 }
 
 .home-report {
@@ -89,6 +184,34 @@ ix-card {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 2.5rem;
   align-items: start;
+}
+
+/* Wide screens: the workspace is exactly as tall as the visible page (--fill-height, lib/useFillViewport.js) and
+   each column scrolls on its own, so the photo and the fields stay in view together and the page does not
+   scroll. The preview takes what the column has left after the upload controls above it. */
+@media (min-width: 1025px) {
+  .workspace {
+    height: var(--fill-height, auto);
+    min-height: 24rem;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .workspace-column {
+    min-height: 0;
+    overflow-y: auto;
+    /* Room for focus rings and the selected tile's outline inside the scrolling column. */
+    padding: 0 0.5rem 0.5rem 0.25rem;
+  }
+
+  /* A scrolling column must not squeeze its parts to fit; it scrolls instead. */
+  .workspace-column > * {
+    flex-shrink: 0;
+  }
+
+  .workspace .photo-viewer-frame {
+    height: clamp(16rem, calc(var(--fill-height, 60vh) - 16rem), 40rem);
+  }
 }
 
 /* Tablet and below: upload and fields stack instead of sitting side by side. */
@@ -304,6 +427,14 @@ ix-card {
   gap: 0.25rem;
 }
 
+/* "Yanlış yüklendiyse: Fotoğrafı kaldır" under the large preview. */
+.selected-photo-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
 /* Devices of the panel: a one-line summary under the page header that opens the tables. */
 .devices-panel {
   display: block;
@@ -325,6 +456,26 @@ ix-card {
 
 .incomplete-link {
   --theme-btn-tertiary--color: var(--si-sys-color-text-warning);
+}
+
+/* "Bu panoda primer cihaz yok" sits at the right of the summary line, where the toggle is for a panel with devices. */
+.empty-mark {
+  margin-left: auto;
+  padding: 0.375rem 0;
+}
+
+/* "Düzenle": the device's values open under its row, across the whole table. */
+.device-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0.75rem 0;
+}
+
+.device-editor-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem 1.5rem;
 }
 
 .devices-body {
@@ -378,6 +529,15 @@ ix-card {
   width: 22rem;
   max-width: 100%;
   min-width: 16rem;
+}
+
+/* A tab's own search and actions, above its list (orders page: "Siparişler", "Cihaz ara"). */
+.page-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1rem;
 }
 
 .type-select {

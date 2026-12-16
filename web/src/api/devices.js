@@ -26,3 +26,14 @@ export function searchDevices({ q, type, signal }) {
   if (type) query.set('type', type);
   return request(`/api/devices${query.size ? `?${query}` : ''}`, { signal });
 }
+
+// "Düzenle": corrects values of an approved device ({ key: value }, blank clears). Answers { device, changed }.
+// A new ID No of another device is refused with 409, like an approval (DEVICE_EXISTS_IN_ANOTHER_PANEL,
+// or DEVICE_EXISTS within the panel).
+export function editDevice(id, fields) {
+  return request(`/api/devices/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ fields }),
+  });
+}

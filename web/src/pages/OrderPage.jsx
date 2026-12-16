@@ -1,6 +1,7 @@
 import {
   IxButton,
   IxCard,
+  IxCheckbox,
   IxCardContent,
   IxContent,
   IxContentHeader,
@@ -11,11 +12,12 @@ import {
   IxTabItem,
   IxTabs,
   IxTypography,
+  showToast,
 } from '@siemens/ix-react';
-import { iconPlus, iconReportText, iconSearch } from '@siemens/ix-icons/icons';
+import { iconPdfDocument, iconPlus, iconSearch, iconXlsDocument } from '@siemens/ix-icons/icons';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { createPanel, getOrder, listPanels } from '../api/orders.js';
+import { createPanel, getOrder, listPanels, setPanelEmpty } from '../api/orders.js';
 import { OrderDevices } from '../components/OrderDevices.jsx';
 import { PageBreadcrumb } from '../components/PageBreadcrumb.jsx';
 import { ProgressPill } from '../components/ProgressPill.jsx';
@@ -34,8 +36,23 @@ export function OrderPage() {
   const [panels, setPanels] = useState(null);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState(null);
-  // "Rapor (PDF)" produces this order's report directly.
+  // "Rapor (PDF)" and "Rapor (Excel)" produce this order's report directly.
   const report = useReportDownload();
+  // The panel whose "primer cihaz yok" mark is being saved.
+  const [markingPanel, setMarkingPanel] = useState(null);
+
+  // "Primer cihaz yok": the panel has nothing for the PL; the report prints the notice row for it.
+  async function markEmpty(panel, isEmpty) {
+    setMarkingPanel(panel.id);
+    try {
+      const updated = await setPanelEmpty(orderNo, panel.panelNo, isEmpty);
+      setPanels((current) => current.map((p) => (p.id === updated.id ? updated : p)));
+    } catch (err) {
+      showToast({ type: 'error', title: `Pano ${panel.panelNo} işaretlenemedi`, message: errorText(err) });
+    } finally {
+      setMarkingPanel(null);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -71,14 +88,26 @@ export function OrderPage() {
           headerSubtitle={subtitle || undefined}
         >
           {order && (
-            <IxButton
-              variant="secondary"
-              icon={iconReportText}
-              loading={report.busy}
-              onClick={() => report.downloadPdf(orderNo)}
-            >
-              Rapor (PDF)
-            </IxButton>
+            <>
+              <IxButton
+                variant="secondary"
+                icon={iconPdfDocument}
+                loading={report.busyFormat === 'pdf'}
+                disabled={report.busyFormat === 'xlsx'}
+                onClick={() => report.download(orderNo, 'pdf')}
+              >
+                Rapor (PDF)
+              </IxButton>
+              <IxButton
+                variant="secondary"
+                icon={iconXlsDocument}
+                loading={report.busyFormat === 'xlsx'}
+                disabled={report.busyFormat === 'pdf'}
+                onClick={() => report.download(orderNo, 'xlsx')}
+              >
+                Rapor (Excel)
+              </IxButton>
+            </>
           )}
         </IxContentHeader>
       </div>
@@ -133,6 +162,7 @@ export function OrderPage() {
                       <th>Cihaz</th>
                       <th className="num">Fotoğraf</th>
                       <th>Durum</th>
+                      <th>Primer cihaz</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -154,6 +184,15 @@ export function OrderPage() {
                               status={panel.status}
                               pendingCount={panel.pendingCount}
                               isEmpty={panel.isEmpty}
+                            />
+                          </td>
+                          {/* The mark is set here without opening the panel; a panel with a device cannot have it. */}
+                          <td onClick={(e) => e.stopPropagation()}>
+                            <IxCheckbox
+                              label="Bu panoda primer cihaz yok"
+                              checked={panel.isEmpty}
+                              disabled={panel.deviceCount > 0 || markingPanel === panel.id}
+                              onCheckedChange={(e) => e.detail !== panel.isEmpty && markEmpty(panel, e.detail)}
                             />
                           </td>
                         </tr>

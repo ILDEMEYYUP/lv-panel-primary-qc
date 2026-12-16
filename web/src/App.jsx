@@ -1,6 +1,5 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { AppShell } from './components/AppShell.jsx';
-import { DeviceSearchPage } from './pages/DeviceSearchPage.jsx';
 import { HomePage } from './pages/HomePage.jsx';
 import { OrderPage } from './pages/OrderPage.jsx';
 import { OrdersPage } from './pages/OrdersPage.jsx';
@@ -21,10 +20,18 @@ export function App() {
           <Route path="orders/:orderNo/panels/:panelNo" element={<WorkspacePage />} />
           <Route path="orders/:orderNo/report" element={<ReportPage />} />
           <Route path="pending" element={<PendingPage />} />
-          <Route path="devices" element={<DeviceSearchPage />} />
+          <Route path="devices" element={<DevicesRedirect />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
     </BrowserRouter>
   );
+}
+
+// Device search is the "Cihaz ara" tab of the orders page; the old /devices?q=…&type=… address keeps working.
+function DevicesRedirect() {
+  const { search } = useLocation();
+  const query = new URLSearchParams(search);
+  query.set('tab', 'devices');
+  return <Navigate to={`/orders?${query}`} replace />;
 }

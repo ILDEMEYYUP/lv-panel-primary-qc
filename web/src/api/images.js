@@ -43,3 +43,30 @@ export function getPendingImages({ limit } = {}) {
 export function getPendingCount() {
   return request('/api/images/pending/count');
 }
+
+const imagePath = (id) => `/api/images/${encodeURIComponent(id)}`;
+
+function postJson(path, body = {}) {
+  return request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+}
+
+// A photo waiting for review that should not have been uploaded: its record and files are deleted.
+// An approved photo is refused (409 IMAGE_ALREADY_REVIEWED).
+export function removeImage(id) {
+  return request(imagePath(id), { method: 'DELETE' });
+}
+
+// A photo waiting for review moves to another registered panel; answers the photo.
+export function moveImage(id, { orderNo, panelNo }) {
+  return postJson(`${imagePath(id)}/move`, { orderNo, panelNo });
+}
+
+// A panel label photo: the panel it was uploaded to is right, the number read from the label is not.
+export function confirmLabelPanel(id) {
+  return postJson(`${imagePath(id)}/confirm-panel`);
+}
+
+// Approves a photo that is not of a device (the panel label) with these values; answers the photo.
+export function reviewImage(id, fields) {
+  return postJson(`${imagePath(id)}/review`, { fields });
+}

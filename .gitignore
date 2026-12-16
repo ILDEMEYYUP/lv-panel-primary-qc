@@ -39,3 +39,6 @@ server/scripts/ocr-trial-results*.csv
 # Üretilen raporlar (primer liste) kurum içi veridir
 *_PL.pdf
 *_PL.xlsx
+
+# Veritabanı ve fotoğraf yedekleri (kurum içi veri)
+backups/

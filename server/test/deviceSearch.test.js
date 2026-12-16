@@ -134,8 +134,9 @@ describe('GET /api/devices', () => {
     assert.equal(all.hasMore, false);
   });
 
-  it('reads the results in two queries, however many there are', async () => {
-    assert.equal(await countQueries(() => search({ type: 'current_transformer' })), 2);
+  it('reads the results in three queries, however many there are', async () => {
+    // Ids, the devices with their fields, and their photos' readings (the score of each value).
+    assert.equal(await countQueries(() => search({ type: 'current_transformer' })), 3);
   });
 
   it('treats %, _ and [ in the search term as letters', async () => {

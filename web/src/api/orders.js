@@ -41,3 +41,13 @@ export function listPanelImages(orderNo, panelNo) {
 export function listPanelDevices(orderNo, panelNo) {
   return request(`${panelPath(orderNo, panelNo)}/devices`);
 }
+
+// Marks a panel as having no primary devices, or takes the mark back; answers the panel.
+// A panel with devices is refused (409 PANEL_HAS_DEVICES).
+export function setPanelEmpty(orderNo, panelNo, isEmpty) {
+  return request(panelPath(orderNo, panelNo), {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ isEmpty }),
+  });
+}

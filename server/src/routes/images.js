@@ -7,6 +7,7 @@ import { extractImage } from '../extraction/extract.js';
 import { singleImage } from '../middleware/upload.js';
 import * as imageRepository from '../repositories/imageRepository.js';
 import * as orderRepository from '../repositories/orderRepository.js';
+import { confirmLabelPanel, moveImage, removeImage, reviewImage } from '../services/imageActions.js';
 import { convertToWebp } from '../services/imageConverter.js';
 import { inferBatchMergeKey } from '../services/batchInference.js';
 import { assertImageQuality } from '../services/imageQuality.js';
@@ -138,6 +139,33 @@ router.get('/images/pending/count', async (req, res) => {
 router.get('/images/:id', async (req, res) => {
   const record = await findOrThrow(req.params.id);
   res.json(toImageResponse(record));
+});
+
+// A photo waiting for review that should not have been uploaded: the record and its files are deleted.
+// An approved photo is the evidence behind a device and is refused (409).
+router.delete('/images/:id', async (req, res) => {
+  await removeImage(req.params.id.toLowerCase());
+  res.status(204).end();
+});
+
+// { orderNo, panelNo }: a photo waiting for review moves to that registered panel (e.g. the one its panel
+// label names).
+router.post('/images/:id/move', async (req, res) => {
+  await moveImage(req.params.id.toLowerCase(), req.body);
+  res.json(toImageResponse(await findOrThrow(req.params.id)));
+});
+
+// A panel label photo: the panel it was uploaded to is right, the order / panel number read from it is not.
+router.post('/images/:id/confirm-panel', async (req, res) => {
+  await confirmLabelPanel(req.params.id.toLowerCase());
+  res.json(toImageResponse(await findOrThrow(req.params.id)));
+});
+
+// { fields }: approves a photo that is not of a device (the panel label) on its own; a device photo is approved
+// through POST /devices/commit.
+router.post('/images/:id/review', async (req, res) => {
+  await reviewImage(req.params.id.toLowerCase(), req.body);
+  res.json(toImageResponse(await findOrThrow(req.params.id)));
 });
 
 // A record whose file is gone from disk (deleted or a restored database without its uploads) answers 404,

@@ -11,12 +11,20 @@ import {
   IxUpload,
   showToast,
 } from '@siemens/ix-react';
-import { iconImage, iconSearch } from '@siemens/ix-icons/icons';
+import { iconImage, iconSearch, iconTrashcan } from '@siemens/ix-icons/icons';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { commitDevice } from '../api/devices.js';
-import { getDeviceTypes, getImage, uploadImage } from '../api/images.js';
-import { getPanel, listPanelDevices, listPanelImages } from '../api/orders.js';
+import {
+  confirmLabelPanel,
+  getDeviceTypes,
+  getImage,
+  moveImage,
+  removeImage,
+  reviewImage,
+  uploadImage,
+} from '../api/images.js';
+import { getPanel, listPanelDevices, listPanelImages, listPanels, setPanelEmpty } from '../api/orders.js';
 import { DevicesPanel } from '../components/DevicesPanel.jsx';
 import { FieldsPanel } from '../components/FieldsPanel.jsx';
 import { GroupFieldsPanel } from '../components/GroupFieldsPanel.jsx';
@@ -32,10 +40,13 @@ import {
   fieldLabel,
   isQualityRejection,
 } from '../lib/labels.js';
-import { anotherPanelConflict, locksResubmit, moveHereLabel } from '../lib/commitErrors.js';
+import { anotherPanelConflict, locksResubmit, moveHereLabel, movePhotoLabel } from '../lib/commitErrors.js';
+import { confirmAction } from '../lib/confirm.js';
 import { findGroup, mergeGroupFields } from '../lib/deviceGroup.js';
 import { notifyPendingChanged } from '../lib/pending.js';
 import { orderPath, panelPath } from '../lib/routes.js';
+import { dative } from '../lib/turkishSuffix.js';
+import { useFillViewport } from '../lib/useFillViewport.js';
 
 const DEFAULT_DEVICE_TYPE = 'circuit_breaker';
 
@@ -77,8 +88,15 @@ export function WorkspacePage() {
   const [singleFormFor, setSingleFormFor] = useState(null);
   // Photos stored but not read automatically: the operator types their values.
   const [unread, setUnread] = useState([]);
-  // Panel label photos whose read order/panel number the operator has confirmed as wrong.
-  const [dismissedMismatches, setDismissedMismatches] = useState(new Set());
+  // A photo being removed or moved, or the label mismatch being settled: its buttons wait.
+  const [photoBusy, setPhotoBusy] = useState(false);
+  // The panel a label names, when it differs from this one: { key: "order/panel", exists } once looked up.
+  const [labelTarget, setLabelTarget] = useState(null);
+  const [markingEmpty, setMarkingEmpty] = useState(false);
+
+  // The two columns are as tall as the visible page and scroll on their own (wide screens, styles.css).
+  const workspaceRef = useRef(null);
+  useFillViewport(workspaceRef);
 
   const retakeInput = useRef(null);
   const retakeKey = useRef(null);
@@ -156,8 +174,27 @@ export function WorkspacePage() {
   // Photos of one batch read as one device: approved together by default (lib/deviceGroup.js).
   const group = typeDefinition && rows ? findGroup(rows, selectedKey, typeDefinition) : null;
   const merged = group ? mergeGroupFields(group, typeDefinition) : null;
-  const mismatches =
-    selected && !dismissedMismatches.has(selected.image.id) ? (selected.image.labelMismatches ?? []) : [];
+  // Settled on the server ("Seçili pano doğru" records the selected values), so it is not raised again.
+  const mismatches = selected?.image.labelMismatches ?? [];
+  const labelRead = Object.fromEntries(mismatches.map((m) => [m.key, m.read]));
+  const labelPanel = mismatches.length > 0 ? { orderNo: labelRead.orderNo ?? orderNo, panelNo: labelRead.panelNo ?? panelNo } : null;
+  const labelPanelKey = labelPanel && `${labelPanel.orderNo}/${labelPanel.panelNo}`;
+
+  // "Fotoğrafı Pano X'e taşı" is offered only when the panel the label names is registered.
+  useEffect(() => {
+    if (!labelPanelKey) return;
+    let cancelled = false;
+    const [targetOrder, targetPanel] = labelPanelKey.split('/');
+    // The order's panel list, not the panel itself: a panel that is not registered is an answer, not a 404.
+    listPanels(targetOrder)
+      .then((panels) => {
+        if (!cancelled) setLabelTarget({ key: labelPanelKey, exists: panels.some((p) => p.panelNo === targetPanel) });
+      })
+      .catch(() => !cancelled && setLabelTarget({ key: labelPanelKey, exists: false }));
+    return () => {
+      cancelled = true;
+    };
+  }, [labelPanelKey]);
   // Values typed without a photo are kept per device type, so switching types does not mix them.
   const draftKey = selected ? selected.key : `manual:${deviceType}`;
 
@@ -209,10 +246,14 @@ export function WorkspacePage() {
     }
   }
 
-  // A failed refresh keeps the last list; the approval itself already succeeded.
+  // A failed refresh keeps the last list; the approval itself already succeeded. The panel is read again too:
+  // a device recorded in a panel marked empty takes the mark away.
   function refreshDevices() {
     listPanelDevices(orderNo, panelNo)
       .then(setDevices)
+      .catch(() => {});
+    getPanel(orderNo, panelNo)
+      .then(setPanel)
       .catch(() => {});
   }
 
@@ -329,6 +370,7 @@ export function WorkspacePage() {
   // deviceId adds the photo to that device of this panel instead of finding it by the ID No.
   // together: a group approval — { key, rowKeys, imageIds, sources } — every photo of it in one request.
   async function approve(fields, { confirmMove = false, deviceId, together } = {}) {
+    if (!typeDefinition?.mergeKey) return approveOnItsOwn(fields);
     if (approving.current) return;
     approving.current = true;
     const row = selected;
@@ -398,6 +440,107 @@ export function WorkspacePage() {
     } finally {
       approving.current = false;
       setSubmitting(false);
+    }
+  }
+
+  // A photo that is not of a device (the panel label) is approved by itself: no device, it leaves the queue.
+  async function approveOnItsOwn(fields) {
+    if (approving.current) return;
+    approving.current = true;
+    const row = selected;
+    setSubmitting(true);
+    setError(null);
+    setFieldErrors({});
+    try {
+      const image = await reviewImage(row.image.id, fields);
+      const nextRows = rows.map((r) => (r.key === row.key ? { ...r, image } : r));
+      setRows(nextRows);
+      setDrafts((current) => ({ ...current, [row.key]: undefined }));
+      showToast({ type: 'success', title: 'Pano etiketi onaylandı', message: 'Fotoğraf onay kuyruğundan çıktı.' });
+      notifyPendingChanged();
+      refreshDevices();
+      const next = nextPendingKey(nextRows, row.key);
+      if (next) selectPhoto(next);
+    } catch (err) {
+      if (locksResubmit(err)) setLockedKey(row.key);
+      if (fieldErrorText(err)) setFieldErrors({ [err.body.field]: fieldErrorText(err) });
+      else setError(`Kaydedilemedi: ${errorText(err)}`);
+    } finally {
+      approving.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  // The photo leaves this panel (removed, or moved to another one): the next photo waiting here is selected.
+  function dropRow(key) {
+    const nextRows = rows.filter((r) => r.key !== key);
+    const next = nextPendingKey(rows, key, new Set([key]));
+    setRows(nextRows);
+    setDrafts((current) => ({ ...current, [key]: undefined }));
+    if (next) selectPhoto(next);
+    else setSelectedKey(null);
+    notifyPendingChanged();
+  }
+
+  // "Kaldır": a photo uploaded by mistake leaves the queue for good, after the operator confirms.
+  async function removePhoto(row) {
+    const yes = await confirmAction({
+      title: 'Fotoğraf kaldırılsın mı?',
+      message: `${row.image.original.name} silinir ve onay kuyruğundan çıkar. Bu geri alınamaz.`,
+      okay: 'Kaldır',
+    });
+    if (!yes) return;
+    setPhotoBusy(true);
+    try {
+      await removeImage(row.image.id);
+      dropRow(row.key);
+      showToast({ type: 'success', title: 'Fotoğraf kaldırıldı', message: row.image.original.name });
+    } catch (err) {
+      showToast({ type: 'error', title: 'Fotoğraf kaldırılamadı', message: errorText(err) });
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  // The label is right: the photo goes to the panel it names and waits for review there.
+  async function moveToLabelPanel(row, target) {
+    setPhotoBusy(true);
+    try {
+      await moveImage(row.image.id, target);
+      dropRow(row.key);
+      showToast({
+        type: 'success',
+        title: `Fotoğraf ${dative(`Pano ${target.panelNo}`) ?? `Pano ${target.panelNo} panosuna`} taşındı`,
+        message: target.orderNo === orderNo ? row.image.original.name : `Sipariş ${target.orderNo}`,
+      });
+    } catch (err) {
+      showToast({ type: 'error', title: 'Fotoğraf taşınamadı', message: errorText(err) });
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  // The selected panel is right: the server records it, and the warning does not come back for this photo.
+  async function keepSelectedPanel(row) {
+    setPhotoBusy(true);
+    try {
+      const image = await confirmLabelPanel(row.image.id);
+      updateRow(row.key, { image });
+    } catch (err) {
+      showToast({ type: 'error', title: 'Kaydedilemedi', message: errorText(err) });
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  async function markEmpty(isEmpty) {
+    setMarkingEmpty(true);
+    try {
+      setPanel(await setPanelEmpty(orderNo, panelNo, isEmpty));
+    } catch (err) {
+      showToast({ type: 'error', title: 'Pano işaretlenemedi', message: errorText(err) });
+    } finally {
+      setMarkingEmpty(false);
     }
   }
 
@@ -506,6 +649,13 @@ export function WorkspacePage() {
         }
         assigning={submitting}
         onAssign={(device) => assignTo(device.id)}
+        onEdited={refreshDevices}
+        onGoTo={(existing) => navigate(panelPath(existing))}
+        emptyMark={
+          panel && devices.length === 0
+            ? { checked: panel.isEmpty, busy: markingEmpty, onChange: (checked) => checked !== panel.isEmpty && markEmpty(checked) }
+            : null
+        }
       />
 
       {fromPending && (
@@ -552,15 +702,15 @@ export function WorkspacePage() {
       {mismatches.length > 0 && (
         <LabelMismatch
           mismatches={mismatches}
-          onOpenRead={() => {
-            const read = Object.fromEntries(mismatches.map((m) => [m.key, m.read]));
-            navigate(panelPath({ orderNo: read.orderNo ?? orderNo, panelNo: read.panelNo ?? panelNo }));
-          }}
-          onKeepSelected={() => setDismissedMismatches((current) => new Set(current).add(selected.image.id))}
+          busy={photoBusy}
+          moveLabel={labelTarget?.key === labelPanelKey && labelTarget.exists ? movePhotoLabel(labelPanel, orderNo) : null}
+          onOpenRead={() => navigate(panelPath(labelPanel))}
+          onMove={() => moveToLabelPanel(selected, labelPanel)}
+          onKeepSelected={() => keepSelectedPanel(selected)}
         />
       )}
 
-      <div className="workspace">
+      <div className="workspace" ref={workspaceRef}>
         <section className="workspace-column">
           <StepHeader
             step={1}
@@ -608,6 +758,22 @@ export function WorkspacePage() {
                 src={selected?.image.file.url}
                 alt={selected ? `Seçili fotoğraf: ${selected.image.original.name}` : ''}
               />
+              {/* Only a photo still waiting for review can be removed: an approved one is a device's evidence. */}
+              {selected && selected.image.status !== 'reviewed' && (
+                <div className="selected-photo-actions">
+                  <IxTypography format="body-sm" textColor="secondary">
+                    Yanlış yüklendiyse:
+                  </IxTypography>
+                  <IxButton
+                    variant="tertiary"
+                    icon={iconTrashcan}
+                    disabled={photoBusy || submitting}
+                    onClick={() => removePhoto(selected)}
+                  >
+                    Fotoğrafı kaldır
+                  </IxButton>
+                </div>
+              )}
 
               <IxTypography format="h5">
                 Bu panoda yüklenenler · {uploadedCount} fotoğraf
@@ -707,8 +873,9 @@ export function WorkspacePage() {
 }
 
 // The order/panel number read from a panel label differs from the panel the photo was uploaded to.
-// Never corrected silently: the operator says which one is right.
-function LabelMismatch({ mismatches, onOpenRead, onKeepSelected }) {
+// Never corrected silently: the operator says which one is right — open the panel the label names, move the
+// photo there (when that panel is registered: moveLabel), or keep the selected panel, which settles it for good.
+function LabelMismatch({ mismatches, busy, moveLabel, onOpenRead, onMove, onKeepSelected }) {
   return (
     <IxMessageBar type="warning" className="page-message" persistent>
       <div className="message-body">
@@ -720,13 +887,18 @@ function LabelMismatch({ mismatches, onOpenRead, onKeepSelected }) {
               {fieldLabel(m.key)} etikette <code>{m.read}</code>, seçili <code>{m.selected}</code>
             </span>
           ))}
-          . Hangisi doğru? Fotoğraf seçili panoya kaydedildi; etiket doğruysa fotoğrafı o panoya yükle.
+          . Hangisi doğru? Fotoğraf seçili panoya kaydedildi; etiket doğruysa fotoğrafı o panoya taşı.
         </span>
         <span className="message-actions">
-          <IxButton variant="secondary" onClick={onOpenRead}>
+          {moveLabel && (
+            <IxButton variant="secondary" loading={busy} onClick={onMove}>
+              {moveLabel}
+            </IxButton>
+          )}
+          <IxButton variant="tertiary" disabled={busy} onClick={onOpenRead}>
             Etiketteki panoyu aç
           </IxButton>
-          <IxButton variant="tertiary" onClick={onKeepSelected}>
+          <IxButton variant="tertiary" disabled={busy} onClick={onKeepSelected}>
             Seçili pano doğru
           </IxButton>
         </span>

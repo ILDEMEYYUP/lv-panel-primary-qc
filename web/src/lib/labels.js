@@ -84,6 +84,10 @@ const UPLOAD_ERRORS = {
   INVALID_ORDER_NO: ORDER_NO_FORMAT,
   ORDER_EXISTS: 'Bu sipariş no zaten kayıtlı',
   PANEL_EXISTS: 'Bu pano no bu siparişte zaten kayıtlı',
+  PANEL_HAS_DEVICES: 'Bu panoda kayıtlı cihaz var; boş işaretlenemez',
+  IS_A_DEVICE: 'Cihaz fotoğrafı cihaz olarak onaylanır',
+  NOT_A_PANEL_LABEL: 'Bu fotoğraf pano etiketi değil',
+  IMAGE_NOT_FOUND: 'Fotoğraf bulunamadı — kaldırılmış olabilir',
 };
 
 // Messages shown under the field the server rejected.
@@ -98,6 +102,7 @@ const FIELD_ERRORS = {
   INVALID_ORDER_NO: ORDER_NO_FORMAT,
   ORDER_EXISTS: 'Bu sipariş no zaten kayıtlı',
   PANEL_EXISTS: 'Bu pano no bu siparişte zaten kayıtlı',
+  DEVICE_EXISTS: 'Bu panodaki başka bir cihaza ait — aynı numara iki cihazda olamaz',
 };
 
 export function fieldErrorText(err) {

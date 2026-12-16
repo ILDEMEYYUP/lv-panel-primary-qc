@@ -32,6 +32,21 @@ export async function createPanel(orderId, orderNo, panelNo) {
   return findPanel(orderNo, panelNo);
 }
 
+// Marks the panel as having no primary devices (or takes the mark back). One statement checks and writes, so a
+// device recorded meanwhile is not left in a panel marked empty. false: the panel has devices.
+export async function setPanelEmpty(panelId, isEmpty) {
+  if (!isEmpty) {
+    await dataSource.query('UPDATE panels SET isEmpty = 0 WHERE id = @0', [panelId]);
+    return true;
+  }
+  const [{ updated }] = await dataSource.query(
+    `UPDATE panels SET isEmpty = 1 WHERE id = @0 AND NOT EXISTS (SELECT 1 FROM devices WHERE panelId = @0);
+     SELECT @@ROWCOUNT AS updated`,
+    [panelId],
+  );
+  return updated === 1;
+}
+
 // Yüklemenin bağlanacağı kayıtlar: { order, panel }, bulunamayan null.
 export async function findUploadTarget(orderNo, panelNo) {
   const order = orderNo ? await dataSource.getRepository(Order).findOneBy({ orderNo }) : null;
@@ -70,7 +85,10 @@ const ORDER_SUMMARY = `
   orderPanels AS (
     SELECT orderId, COUNT(*) AS panelCount, SUM(deviceCount) AS deviceCount,
            SUM(incompleteDeviceCount) AS incompleteDeviceCount,
-           SUM(CASE WHEN isEmpty = 1 OR deviceCount > 0 THEN 1 ELSE 0 END) AS coveredPanelCount
+           SUM(CASE WHEN isEmpty = 1 OR deviceCount > 0 THEN 1 ELSE 0 END) AS coveredPanelCount,
+           -- The panel rule of toPanel below: marked empty, or devices with nothing pending and nothing missing.
+           SUM(CASE WHEN isEmpty = 1 OR (deviceCount > 0 AND pendingCount = 0 AND incompleteDeviceCount = 0)
+                    THEN 1 ELSE 0 END) AS completedPanelCount
     FROM panelStats GROUP BY orderId
   ),
   orderImages AS (
@@ -81,6 +99,7 @@ const ORDER_SUMMARY = `
   SELECT o.orderNo, o.customer, o.cubicleType, o.controlledBy, o.createdAt,
          ISNULL(op.panelCount, 0) AS panelCount,
          ISNULL(op.coveredPanelCount, 0) AS coveredPanelCount,
+         ISNULL(op.completedPanelCount, 0) AS completedPanelCount,
          ISNULL(op.deviceCount, 0) AS deviceCount,
          ISNULL(op.incompleteDeviceCount, 0) AS incompleteDeviceCount,
          ISNULL(oi.imageCount, 0) AS imageCount,
@@ -153,7 +172,9 @@ function toOrder(row) {
     cubicleType: row.cubicleType,
     controlledBy: row.controlledBy,
     panelCount: row.panelCount,
+    completedPanelCount: row.completedPanelCount,
     deviceCount: row.deviceCount,
+    incompleteDeviceCount: row.incompleteDeviceCount,
     imageCount: row.imageCount,
     pendingCount: row.pendingCount,
     status,
@@ -162,10 +183,11 @@ function toOrder(row) {
 }
 
 // A panel is completed when nothing waits for review and every device has its report fields
-// (deviceTypes.js: reportRequired); one incomplete device keeps it in progress.
+// (deviceTypes.js: reportRequired); one incomplete device keeps it in progress. A panel marked as having no
+// primary devices is completed: its report row is settled (photos waiting in it are still counted).
 function toPanel(row) {
   let status = 'in_progress';
-  if (row.isEmpty && row.pendingCount === 0) status = 'completed';
+  if (row.isEmpty) status = 'completed';
   else if (row.deviceCount === 0 && row.imageCount === 0) status = 'not_started';
   else if (row.pendingCount === 0 && row.deviceCount > 0 && row.incompleteDeviceCount === 0) status = 'completed';
   return {

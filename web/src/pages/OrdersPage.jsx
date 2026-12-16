@@ -8,21 +8,28 @@ import {
   IxInput,
   IxMessageBar,
   IxSpinner,
+  IxTabItem,
+  IxTabs,
   IxTypography,
 } from '@siemens/ix-react';
 import { iconPlus, iconSearch } from '@siemens/ix-icons/icons';
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { isAbort } from '../api/client.js';
 import { createOrder, listOrders } from '../api/orders.js';
+import { DeviceSearch } from '../components/DeviceSearch.jsx';
 import { ProgressPill } from '../components/ProgressPill.jsx';
 import { errorText, fieldErrorText, orderNoError } from '../lib/labels.js';
 import { orderPath, panelPath } from '../lib/routes.js';
 
 const SEARCH_DEBOUNCE_MS = 250;
 
+// Orders and device search are two views of the same records: one page, two tabs. "Cihaz ara" is ?tab=devices
+// (the old /devices address redirects here), so going back from a panel returns to the open tab.
 export function OrdersPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get('tab') === 'devices' ? 'devices' : 'orders';
   const [q, setQ] = useState('');
   const [orders, setOrders] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -50,31 +57,63 @@ export function OrdersPage() {
 
   return (
     <IxContent>
-      <IxContentHeader slot="header" headerTitle="Siparişler">
+      <div slot="header">
+        <IxContentHeader headerTitle="Siparişler" />
+        <IxTabs
+          className="order-tabs"
+          activeTabKey={tab}
+          onTabChange={(e) => setSearchParams(e.detail === 'devices' ? { tab: 'devices' } : {}, { replace: true })}
+        >
+          <IxTabItem tabKey="orders">Siparişler</IxTabItem>
+          <IxTabItem tabKey="devices">Cihaz ara</IxTabItem>
+        </IxTabs>
+      </div>
+
+      {tab === 'devices' ? (
+        <DeviceSearch />
+      ) : (
+        <OrdersTab
+          q={q}
+          onSearch={setQ}
+          orders={orders}
+          loading={loading}
+          error={error}
+          onCloseError={() => setError(null)}
+          creating={creating}
+          onCreate={setCreating}
+        />
+      )}
+    </IxContent>
+  );
+}
+
+// The "Siparişler" tab: search, new order, the list and opening a panel by its label.
+function OrdersTab({ q, onSearch, orders, loading, error, onCloseError, creating, onCreate }) {
+  const navigate = useNavigate();
+  return (
+    <>
+      <div className="page-toolbar">
         <IxInput
           className="search-input"
           type="text"
           placeholder="Sipariş veya müşteri ara"
           aria-label="Sipariş veya müşteri ara"
           value={q}
-          onValueChange={(e) => setQ(e.detail)}
+          onValueChange={(e) => onSearch(e.detail)}
         />
-        <IxButton icon={iconPlus} disabled={creating} onClick={() => setCreating(true)}>
+        <IxButton icon={iconPlus} disabled={creating} onClick={() => onCreate(true)}>
           Yeni sipariş
         </IxButton>
-      </IxContentHeader>
+      </div>
 
       {error && (
-        <IxMessageBar type="danger" className="page-message" onClosedChange={() => setError(null)}>
+        <IxMessageBar type="danger" className="page-message" onClosedChange={onCloseError}>
           {error}
         </IxMessageBar>
       )}
 
       {creating && (
-        <NewOrderForm
-          onCreated={(order) => navigate(orderPath(order.orderNo))}
-          onCancel={() => setCreating(false)}
-        />
+        <NewOrderForm onCreated={(order) => navigate(orderPath(order.orderNo))} onCancel={() => onCreate(false)} />
       )}
 
       {orders === null ? (
@@ -125,7 +164,7 @@ export function OrdersPage() {
       )}
 
       <OpenPanelForm onOpen={(target) => navigate(panelPath(target))} />
-    </IxContent>
+    </>
   );
 }
 

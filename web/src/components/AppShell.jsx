@@ -1,6 +1,6 @@
 import { IxApplication, IxApplicationHeader, IxMenu, IxMenuItem } from '@siemens/ix-react';
-import { iconHome, iconHourglass, iconList, iconSearch, iconUpload } from '@siemens/ix-icons/icons';
-import { useEffect, useState } from 'react';
+import { iconHome, iconHourglass, iconList, iconUpload } from '@siemens/ix-icons/icons';
+import { useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation, useMatch, useNavigate } from 'react-router';
 import { getPendingCount } from '../api/images.js';
 import { onPendingChanged } from '../lib/pending.js';
@@ -36,17 +36,48 @@ export function AppShell() {
     return onPendingChanged(refresh);
   }, [pathname]);
 
-  // Only the md breakpoint: the menu stays a narrow rail on every screen and, when expanded, opens over the
-  // content instead of pushing it 240 px to the right (the lg default on wide screens).
+  // The side menu opens while the pointer is over it and closes when it leaves; it has no expand button.
+  // The md breakpoint keeps it a narrow rail that opens over the content, so hovering never moves the page.
+  const [hovered, setHovered] = useState(false);
+  const menuRef = useRef(null);
+
+  // iX offers no switch for the expand button at the top of the rail; it is hidden inside the menu's shadow root.
+  useEffect(() => {
+    let cancelled = false;
+    customElements.whenDefined('ix-menu').then(() => {
+      const root = menuRef.current?.shadowRoot;
+      if (cancelled || !root) return;
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync('.menu-buttons { display: none; }');
+      root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // The menu closes itself after an item is chosen: that ends the hover until the pointer comes back.
+  function onExpandChange(event) {
+    if (!event.detail) setHovered(false);
+  }
+
   return (
     <IxApplication breakpoints={['md']}>
       <IxApplicationHeader slot="application-header" name="Pano Kalite Kontrol" />
-      <IxMenu slot="menu">
+      <IxMenu
+        ref={menuRef}
+        slot="menu"
+        expand={hovered}
+        onExpandChange={onExpandChange}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+      >
         <IxMenuItem icon={iconHome} label="Ana sayfa" active={pathname === '/'} onClick={() => navigate('/')} />
         <IxMenuItem
           icon={iconList}
           label="Siparişler"
           active={pathname === '/orders' || !!orderMatch}
+          // Orders and device search are one page with two tabs (OrdersPage).
           onClick={() => navigate('/orders')}
         />
         <IxMenuItem
@@ -55,12 +86,6 @@ export function AppShell() {
           active={!!workspaceMatch}
           disabled={!lastPanel}
           onClick={() => lastPanel && navigate(panelPath(lastPanel))}
-        />
-        <IxMenuItem
-          icon={iconSearch}
-          label="Cihaz ara"
-          active={pathname === '/devices'}
-          onClick={() => navigate('/devices')}
         />
         <IxMenuItem
           icon={iconHourglass}

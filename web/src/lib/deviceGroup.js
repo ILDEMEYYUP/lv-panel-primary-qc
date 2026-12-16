@@ -5,10 +5,12 @@
 // The group the selected photo belongs to, or null when the screen should work photo by photo:
 //  - a group is the photos of the selected photo's batch that are uploaded, read, still pending and of its type,
 //  - there must be at least two of them, and none of the batch may still be sending or reading,
-//  - photos that read different valid merge keys (two ID Nos) are two devices: no group.
+//  - photos that read different valid merge keys (two ID Nos) are two devices: no group,
+//  - a type that is not a device (the panel label) is approved photo by photo.
 // Members are in upload order, which gives each its "1/3" number.
 //   { key, uploadBatch, members: [{ row, index, label }] }
 export function findGroup(rows, selectedKey, typeDefinition) {
+  if (!typeDefinition?.mergeKey) return null;
   const selected = rows.find((r) => r.key === selectedKey);
   const batch = selected?.uploadBatch;
   if (!batch || selected.status !== 'uploaded' || selected.image.status === 'reviewed') return null;

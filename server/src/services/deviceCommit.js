@@ -61,6 +61,8 @@ export async function commitDevice(body) {
       ? await findChosenDevice(manager, { deviceId, deviceType, mergeKey, panelId })
       : await findOrCreateDevice(manager, { deviceType, mergeKey, panelId, confirmMove, reviewedBy });
     const { device, created, moved } = found;
+    // A panel marked as having no primary devices has one now: the mark no longer holds.
+    await manager.query('UPDATE panels SET isEmpty = 0 WHERE id = @0 AND isEmpty = 1', [device.panelId]);
     // A photo added to a chosen device carries that device's ID No from now on (recorded as corrected).
     if (deviceId) values[DEVICE_TYPES[deviceType].mergeKey] = device.mergeKey;
     // Onaylanmış görsel başka bir cihaza yazılamaz (açılan/taşınan kayıt transaction ile geri alınır).
@@ -192,7 +194,8 @@ async function mergeValues(manager, device, values, sourceOf, overwrite) {
 
 // Görselden okunan her alan için operatörün kararı: okunanı aynen onayladıysa approved,
 // değiştirdiyse corrected. Eski yüklemelerde olmayan alan satırları burada açılır.
-async function recordReview(manager, image, values, reviewedBy) {
+// Also used for a photo that is not of a device (services/imageActions.js: reviewImage).
+export async function recordReview(manager, image, values, reviewedBy) {
   const repo = manager.getRepository(ImageField);
   const stored = new Map(image.fields.map((f) => [f.key, f]));
   const reviewedAt = new Date();

@@ -96,6 +96,14 @@ describe('finding the group of the selected photo', () => {
   });
 });
 
+describe('panel label photos', () => {
+  it('are never grouped: a label is approved on its own, not as a device', () => {
+    const label = { key: 'panel_label', mergeKey: null, fields: [{ key: 'orderNo' }, { key: 'panelNo' }] };
+    const rows = [photo({}, { deviceType: 'panel_label' }), photo({}, { deviceType: 'panel_label' })];
+    assert.equal(findGroup(rows, rows[0].key, label), null);
+  });
+});
+
 describe('merging the fields of a group', () => {
   const byKey = (merged) => Object.fromEntries(merged.map((m) => [m.key, m]));
 

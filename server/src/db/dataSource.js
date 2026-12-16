@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { DataSource } from 'typeorm';
 import { config } from '../config.js';
 import { Device } from './entities/Device.js';
+import { DeviceEdit } from './entities/DeviceEdit.js';
 import { DeviceField } from './entities/DeviceField.js';
 import { Image } from './entities/Image.js';
 import { ImageField } from './entities/ImageField.js';
@@ -20,8 +21,11 @@ export const dataSource = new DataSource({
   username: config.db.user,
   password: config.db.password,
   database: config.db.database,
-  options: { trustServerCertificate: config.db.trustServerCertificate },
-  entities: [Order, Panel, Device, DeviceField, Image, ImageField],
+  // Times are UTC both ways: SQL Server's getdate() defaults (the container runs on UTC) and the dates the
+  // server writes (reviewedAt, editedAt) read back as the same instants. TypeORM's default (false) took the
+  // stored values as local time, so every getdate() value showed three hours early in Turkey.
+  options: { trustServerCertificate: config.db.trustServerCertificate, useUTC: true },
+  entities: [Order, Panel, Device, DeviceField, DeviceEdit, Image, ImageField],
   migrations: [path.join(dbDir, 'migrations', '*.js')],
   synchronize: false,
   logging: config.db.logging,

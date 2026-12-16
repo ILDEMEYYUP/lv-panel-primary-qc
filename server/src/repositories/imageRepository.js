@@ -121,12 +121,17 @@ function toRecord(image) {
 }
 
 // Pano etiketinden okunan sipariş/pano no, görselin yüklendiği panoyla çelişebilir. Sessizce
-// düzeltilmez: iki değer de döner, hangisinin doğru olduğuna operatör karar verir.
+// düzeltilmez: iki değer de döner, hangisinin doğru olduğuna operatör karar verir. A value the operator has
+// corrected ("Seçili pano doğru", or the approval) counts instead of the reading.
 const LABEL_KEYS = { orderNo: (image) => image.order?.orderNo, panelNo: (image) => image.panel?.panelNo };
 
 function labelMismatches(image, stored) {
-  if (image.deviceType !== 'panel_label') return [];
+  // An approved label is settled: the operator approved its values knowing the panel.
+  if (image.deviceType !== 'panel_label' || image.status === IMAGE_STATUS.REVIEWED) return [];
   return Object.entries(LABEL_KEYS)
-    .map(([key, selectedOf]) => ({ key, read: stored.get(key)?.value ?? null, selected: selectedOf(image) ?? null }))
+    .map(([key, selectedOf]) => {
+      const field = stored.get(key);
+      return { key, read: field?.reviewedValue ?? field?.value ?? null, selected: selectedOf(image) ?? null };
+    })
     .filter(({ read, selected }) => read != null && selected != null && read !== selected);
 }

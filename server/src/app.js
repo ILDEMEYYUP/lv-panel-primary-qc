@@ -1,6 +1,7 @@
 import express from 'express';
 import { dataSource } from './db/dataSource.js';
 import { HttpError } from './errors.js';
+import { router as activityRouter } from './routes/activity.js';
 import { router as devicesRouter } from './routes/devices.js';
 import { router as imagesRouter } from './routes/images.js';
 import { router as ordersRouter } from './routes/orders.js';
@@ -21,18 +22,25 @@ export function createApp() {
         'GET  /api/images/pending/count',
         'GET  /api/images/:id',
         'GET  /api/images/:id/file',
+        'DELETE /api/images/:id',
+        'POST /api/images/:id/move',
+        'POST /api/images/:id/confirm-panel',
+        'POST /api/images/:id/review',
         'GET  /api/orders?q=',
         'POST /api/orders',
         'GET  /api/orders/:orderNo',
         'GET  /api/orders/:orderNo/panels',
         'POST /api/orders/:orderNo/panels',
         'GET  /api/orders/:orderNo/panels/:panelNo',
+        'PATCH /api/orders/:orderNo/panels/:panelNo',
         'GET  /api/orders/:orderNo/panels/:panelNo/images',
         'GET  /api/orders/:orderNo/panels/:panelNo/devices',
-        'GET  /api/orders/:orderNo/report?format=json|pdf',
+        'GET  /api/orders/:orderNo/report?format=json|pdf|xlsx',
         'GET  /api/devices?q=&type=&orderNo=&panelNo=&limit=',
         'POST /api/devices/commit',
         'GET  /api/devices/:id',
+        'PATCH /api/devices/:id',
+        'GET  /api/activity?limit=',
       ],
     });
   });
@@ -48,6 +56,7 @@ export function createApp() {
   app.use('/api', ordersRouter);
   app.use('/api', devicesRouter);
   app.use('/api', reportsRouter);
+  app.use('/api', activityRouter);
 
   app.use((req, res) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Endpoint does not found.' } });

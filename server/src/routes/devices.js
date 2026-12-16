@@ -3,6 +3,7 @@ import { DEVICE_TYPES } from '../devices/deviceTypes.js';
 import { HttpError, isOrderNo, parseLimit } from '../errors.js';
 import * as deviceRepository from '../repositories/deviceRepository.js';
 import { commitDevice } from '../services/deviceCommit.js';
+import { editDevice } from '../services/deviceEdit.js';
 
 // Cihazın iş numarası yoktur (ID No / seri no türe göre değişir ve düzeltilebilir), bu yüzden id ile adreslenir.
 export const router = Router();
@@ -45,8 +46,22 @@ function queryText(query, key, max) {
 }
 
 router.get('/devices/:id', async (req, res) => {
-  const id = Number(req.params.id);
-  const device = Number.isSafeInteger(id) && id > 0 ? await deviceRepository.findById(id) : null;
+  const id = deviceIdOf(req.params);
+  const device = id ? await deviceRepository.findById(id) : null;
   if (!device) throw new HttpError(404, 'DEVICE_NOT_FOUND', 'Device not found.');
   res.json(device);
 });
+
+// "Düzenle": { fields } corrects values of an approved device by hand (services/deviceEdit.js).
+// Answers the device as it is now, with the keys that changed.
+router.patch('/devices/:id', async (req, res) => {
+  const id = deviceIdOf(req.params);
+  if (!id) throw new HttpError(404, 'DEVICE_NOT_FOUND', 'Device not found.');
+  const { changed } = await editDevice(id, req.body);
+  res.json({ device: await deviceRepository.findById(id), changed });
+});
+
+function deviceIdOf(params) {
+  const id = Number(params.id);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}

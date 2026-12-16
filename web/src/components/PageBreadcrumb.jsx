@@ -12,6 +12,7 @@ export function PageBreadcrumb({ items }) {
         return (
           <IxBreadcrumbItem
             key={item.label}
+            breadcrumbKey={item.label}
             label={item.label}
             isCurrentPage={current}
             onClick={current ? undefined : () => navigate(item.to)}

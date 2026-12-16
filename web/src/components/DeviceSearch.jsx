@@ -1,6 +1,4 @@
 import {
-  IxContent,
-  IxContentHeader,
   IxEmptyState,
   IxInput,
   IxMessageBar,
@@ -22,9 +20,10 @@ import { orderPath, panelPath } from '../lib/routes.js';
 const SEARCH_DEBOUNCE_MS = 250;
 const ALL_TYPES = 'all';
 
-// Device search (§4.5): a part of a serial number, ID No or designation, optionally one device type.
-// A result opens its panel. The search is kept in the URL, so going back from the panel shows it again.
-export function DeviceSearchPage() {
+// Device search (§4.5), the "Cihaz ara" tab of the orders page: a part of a serial number, ID No or designation,
+// optionally one device type. A result opens its panel. The search is kept in the URL (next to ?tab=devices),
+// so going back from the panel shows it again.
+export function DeviceSearch() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [q, setQ] = useState(searchParams.get('q') ?? '');
@@ -76,12 +75,8 @@ export function DeviceSearchPage() {
   const items = result?.items ?? [];
 
   return (
-    <IxContent>
-      <IxContentHeader
-        slot="header"
-        headerTitle="Cihaz ara"
-        headerSubtitle="Seri no, ID No veya tanımın bir parçasıyla"
-      >
+    <>
+      <div className="page-toolbar">
         <IxInput
           className="search-input"
           type="text"
@@ -101,7 +96,10 @@ export function DeviceSearchPage() {
             <IxSelectItem key={t.key} value={t.key} label={deviceTypeLabel(t.key, t.label)} />
           ))}
         </IxSelect>
-      </IxContentHeader>
+        <IxTypography format="body-sm" textColor="secondary">
+          Seri no, ID No veya tanımın bir parçasıyla
+        </IxTypography>
+      </div>
 
       {error && (
         <IxMessageBar type="danger" className="page-message" onClosedChange={() => setError(null)}>
@@ -172,6 +170,6 @@ export function DeviceSearchPage() {
           )}
         </div>
       )}
-    </IxContent>
+    </>
   );
 }

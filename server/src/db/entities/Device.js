@@ -31,5 +31,6 @@ export const Device = new EntitySchema({
     },
     fields: { type: 'one-to-many', target: 'DeviceField', inverseSide: 'device', cascade: ['insert'] },
     images: { type: 'one-to-many', target: 'Image', inverseSide: 'device' },
+    edits: { type: 'one-to-many', target: 'DeviceEdit', inverseSide: 'device' },
   },
 });

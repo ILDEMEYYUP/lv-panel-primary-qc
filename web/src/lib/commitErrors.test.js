@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ApiError } from '../api/client.js';
-import { anotherPanelConflict, locksResubmit, moveHereLabel } from './commitErrors.js';
+import { anotherPanelConflict, locksResubmit, moveHereLabel, movePhotoLabel } from './commitErrors.js';
 import { dative, locativeKi } from './turkishSuffix.js';
 
 // The 409 the server sends when the ID No is already a device of another panel (routes/devices.js).
@@ -96,5 +96,13 @@ describe('Turkish suffixes after a number', () => {
     assert.equal(dative('Pano 15.MA001'), "Pano 15.MA001'e");
     assert.equal(dative('Pano FCB3A'), null);
     assert.equal(locativeKi('Pano FCB3A'), null);
+  });
+});
+
+describe('moving a photo to the panel its label names', () => {
+  it('names the panel, and the order when it is another one', () => {
+    assert.equal(movePhotoLabel({ orderNo: '7024000001', panelNo: '10' }, '7024000001'), "Fotoğrafı Pano 10'a taşı");
+    assert.equal(movePhotoLabel({ orderNo: '7024000002', panelNo: '3' }, '7024000001'), "Fotoğrafı Sipariş 7024000002 · Pano 3'e taşı");
+    assert.equal(movePhotoLabel({ orderNo: '7024000001', panelNo: 'MA' }, '7024000001'), 'Fotoğrafı etiketteki panoya taşı (Pano MA)');
   });
 });
